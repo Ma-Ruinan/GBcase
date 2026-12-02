@@ -14,7 +14,7 @@ csv.field_size_limit(2**31-1)
 OUTPUT_FIELDS = ('attr.output.value','status_message','res.app.version','res.os.type')
 
 
-def csv_rows(path, required, optional=(), *, on_header=None):
+def csv_rows(path, required, optional=()):
     with path.open(encoding='utf-8-sig',newline='') as file:
         reader=csv.reader(file,strict=True)
         headers=next(reader,[])
@@ -22,8 +22,6 @@ def csv_rows(path, required, optional=(), *, on_header=None):
         missing=set(required)-positions.keys()
         if missing or len(headers)!=len(positions):
             raise ValueError(f'{path} 缺列或存在重复列：{sorted(missing)}')
-        if on_header is not None:
-            on_header(headers)
         fields=[(name,positions[name]) for name in set(required)|set(optional) if name in positions]
         for record,values in enumerate(reader,2):
             if len(values)!=len(headers):
@@ -81,7 +79,7 @@ def run_day(input_dir, output_dir, day, book):
     with TemporaryDirectory(prefix='gbcase-') as temp, closing(sqlite3.connect(Path(temp)/'index.sqlite3')) as db:
         setup_index(db)
         for number,row in csv_rows(input_dir/'input_values1.csv', book.required_input,
-                                  {*OUTPUT_FIELDS, *INPUT_FIELDS}, on_header=statistics.input_columns.update):
+                                  {*OUTPUT_FIELDS, *INPUT_FIELDS}):
             counts['input_rows']+=1
             statistics.observe_input(row)
             row['trace_id']=row['trace_id'].strip()
@@ -105,8 +103,7 @@ def run_day(input_dir, output_dir, day, book):
 
         selected={row[0] for row in db.execute('SELECT trace FROM candidate')}
         statuses=defaultdict(set)
-        for _,error in csv_rows(input_dir/'error_spans.csv', {'trace_id','root_status'}, ERROR_FIELDS,
-                               on_header=statistics.error_columns.update):
+        for _,error in csv_rows(input_dir/'error_spans.csv', {'trace_id','root_status'}, ERROR_FIELDS):
             counts['error_rows']+=1
             statistics.observe_error(error)
             trace=error['trace_id']

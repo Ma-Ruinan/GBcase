@@ -3,6 +3,7 @@
 import json
 import re
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
 
@@ -11,13 +12,14 @@ SESSION = 'mobile_work.session'
 MODEL = 'mobile_work.llm'
 TOOL_PREFIX = 'mobile_work.tool.'
 MODEL_FIELDS = ('attr.llm.model_name', 'attr.llm.moma.model', 'attr.agent.name')
-INPUT_FIELDS = {*MODEL_FIELDS, 'parent_span_id', 'trace_root_span_name', 'attr.tool.parameters'}
+CALL_FIELDS = {'attr.tool.id', 'attr.tool.call_id', 'attr.tool.success', 'attr.input.x_model_call_id'}
+INPUT_FIELDS = {*MODEL_FIELDS, *CALL_FIELDS, 'parent_span_id', 'trace_root_span_name', 'attr.tool.parameters'}
 ERROR_FIELDS = {
-    *MODEL_FIELDS, 'span_id', 'span_name', 'parent_span_id', 'root_span_name',
+    *MODEL_FIELDS, *CALL_FIELDS, 'span_id', 'span_name', 'parent_span_id', 'root_span_name',
     'trace_root_span_name', 'status_message', 'attr.error.type', 'start_time',
     'attr.tool.parameters', 'attr.input.value', 'input_value',
 }
-UNKNOWN = '未记录'
+STATS_SCHEMA_VERSION = 2
 CONFLICT = '记录冲突'
 ATTACHMENT = re.compile(r'\[附件文件[:：]([^\]\r\n]*)\]')
 EXTENSION = re.compile(r'\.([A-Za-z0-9]{1,12})\Z')
@@ -46,9 +48,32 @@ def combine(old, new):
     return CONFLICT
 
 
-def combine_fields(records, key, values):
+@dataclass(slots=True)
+class Call:
+    call_id: str
+    labels: tuple
+    failed: bool
+
+
+def merge_call(records, key, event):
     old = records.get(key)
-    records[key] = tuple(map(combine, old, values)) if old is not None else values
+    if old is None:
+        records[key] = event
+        return
+    records[key] = Call(combine(old.call_id, event.call_id),
+                        tuple(map(combine, old.labels, event.labels)), old.failed or event.failed)
+
+
+def observed_calls(records):
+    calls = {}
+    for (trace, identity_kind, identity), event in records.items():
+        # Merge identical spans first so a call ID present in only one table also links the other row.
+        if event.call_id and event.call_id != CONFLICT:
+            key = trace, 'call', event.call_id
+        else:
+            key = trace, identity_kind, identity
+        merge_call(calls, key, event)
+    return calls.values()
 
 
 @lru_cache(maxsize=8192)
@@ -114,8 +139,6 @@ def attachment_types(text):
 
 class DailyStatistics:
     def __init__(self):
-        self.input_columns = set()
-        self.error_columns = set()
         self.input_rows = self.error_rows = 0
         self.input_traces = set()
         self.root_status = {}
@@ -130,20 +153,27 @@ class DailyStatistics:
         bit = {'ok': 1, 'error': 2}.get(status, 0)
         self.root_status[trace] = self.root_status.get(trace, 0) | bit
 
-    def observe_execution(self, row, trace, span):
+    def observe_execution(self, row, trace, span, *, from_errors=False):
         name = row.get('span_name', '')
         if name != MODEL and not name.startswith(TOOL_PREFIX):
             return
-        if not trace or not span:
-            self.unkeyed['模型行' if name == MODEL else '工具行'] += 1
-            return
-        key = trace, span
+        failed = from_errors or row.get('status_code', '').strip().casefold() == 'error'
         if name == MODEL:
+            call_id = row.get('attr.input.x_model_call_id', '').strip()
             identifiers = (identifier(row.get(field)) for field in MODEL_FIELDS)
-            combine_fields(self.models, key, tuple('' if value.casefold() == 'unknown' else value for value in identifiers))
+            labels = tuple('' if value.casefold() == 'unknown' else value for value in identifiers)
+            calls = self.models
         else:
-            tool = identifier(name.removeprefix(TOOL_PREFIX)) or UNKNOWN
-            combine_fields(self.tools, key, (tool, skill_name(row) if tool == 'skill' else ''))
+            call_id = row.get('attr.tool.id', '').strip() or row.get('attr.tool.call_id', '').strip()
+            tool = identifier(name.removeprefix(TOOL_PREFIX)) or '未记录（工具名称缺失）'
+            labels = tool, skill_name(row) if tool == 'skill' else ''
+            failed = failed or row.get('attr.tool.success', '').strip().casefold() == 'false'
+            calls = self.tools
+        if not trace or not (span or call_id):
+            self.unkeyed['模型调用记录' if name == MODEL else '工具调用记录'] += 1
+            return
+        key = (trace, 'span', span) if span else (trace, 'call', call_id)
+        merge_call(calls, key, Call(call_id, labels, failed))
 
     def observe_input(self, row):
         self.input_rows += 1
@@ -163,7 +193,7 @@ class DailyStatistics:
         self.error_rows += 1
         trace = row['trace_id'].strip()
         span = row.get('span_id', '').strip()
-        self.observe_execution(row, trace, span)
+        self.observe_execution(row, trace, span, from_errors=True)
         root = combine(row.get('root_span_name', '').strip(), row.get('trace_root_span_name', '').strip())
         if trace and root == SESSION:
             self.observe_root(trace, row['root_status'])
@@ -198,17 +228,17 @@ class DailyStatistics:
             for label, count in sorted(counts.items(), key=lambda pair: (-pair[1], pair[0])):
                 add(group, label, count, unit, note)
 
-        add('数据范围', '输入表原始记录', self.input_rows, '行')
-        add('数据范围', '输入表可识别链路', len(self.input_traces), '条链路', '按 trace_id 去重，含会话和工具等记录。')
-        add('数据范围', '错误表原始记录', self.error_rows, '行')
-        add('数据范围', '错误表可识别步骤', len(self.errors), '个步骤', '按 trace_id + span_id 去重，作为错误类型和时段的统计范围。')
-        add('数据范围', '错误表重复记录', self.error_rows - len(self.errors) - self.unkeyed['错误行'], '行')
-        add('数据范围', '错误表缺少关联编号', self.unkeyed['错误行'], '行', '无法可靠去重，另记原始行数。')
+        add('数据范围', '输入表原始记录', self.input_rows, '个')
+        add('数据范围', '输入表可识别链路', len(self.input_traces), '个', '按 trace_id 去重，含会话和工具等记录。')
+        add('数据范围', '错误表原始记录', self.error_rows, '个')
+        add('数据范围', '错误表可识别步骤', len(self.errors), '个', '按 trace_id + span_id 去重，作为错误类型和时段的统计范围。')
+        add('数据范围', '错误表重复记录', self.error_rows - len(self.errors) - self.unkeyed['错误行'], '个')
+        add('数据范围', '错误表缺少关联编号的记录', self.unkeyed['错误行'], '个', '无法可靠去重，另记原始记录数。')
 
         roots = Counter(self.root_status.values())
-        add('会话根状态', '可观察的会话链路', len(self.root_status), '条链路', '合并两表中可识别的会话根状态，按 trace_id 去重。')
+        add('会话根状态', '可观察的会话链路', len(self.root_status), '个', '合并两表中可识别的会话根状态，按 trace_id 去重。')
         for bit, text in [(2, 'Error'), (1, 'Ok'), (3, 'Ok 和 Error 冲突'), (0, '未明确状态')]:
-            add('会话根状态', text, roots[bit], '条链路')
+            add('会话根状态', text, roots[bit], '个')
 
         error_types = Counter()
         error_scopes = Counter()
@@ -225,38 +255,44 @@ class DailyStatistics:
                 session_hours[bucket] += 1
             if hour and hour != CONFLICT and not hour.startswith(calendar_day):
                 out_of_day += 1
-        breakdown('错误类型', error_types, '个步骤', '已知签名优先，其他使用错误类型字段或报错类别。')
-        breakdown('报错范围', error_scopes, '个步骤', '按错误表所在的根链路和步骤区分。')
-        add('时段口径', '开始于批次日期之外的报错步骤', out_of_day, '个步骤', '以下按实际记录日期和小时展示。')
+        breakdown('错误类型', error_types, '个', '统计报错步骤。已知签名优先，其余使用错误类型字段或报错类别。')
+        breakdown('报错范围', error_scopes, '个', '按错误表所在的根链路和步骤区分。')
+        add('时段口径', '开始于批次日期之外的报错步骤', out_of_day, '个', '以下按实际记录日期和小时展示。')
         for hour, count in sorted(hours.items()):
-            add('报错时段', hour, count, '个步骤', '取报错步骤的开始时间，沿用 CSV 日期和时区标记。')
+            add('报错时段', hour, count, '个', '取报错步骤的开始时间，沿用 CSV 日期和时区标记。')
         for hour, count in sorted(session_hours.items()):
-            add('会话报错时段', hour, count, '个步骤', '只含会话根步骤及其链路内的报错。')
+            add('会话报错时段', hour, count, '个', '只含会话根步骤及其链路内的报错。')
 
-        tools = Counter(tool for tool, _ in self.tools.values())
-        skills = Counter(name or UNKNOWN for tool, name in self.tools.values() if tool == 'skill')
-        add('工具和技能', '观察到工具步骤的链路', len({trace for trace, _ in self.tools}), '条链路', '合并两表，样本可能没有收齐其他步骤。')
-        add('工具和技能', '观察到 Skill 调用的链路', len({trace for (trace, _), (tool, _) in self.tools.items() if tool == 'skill'}), '条链路')
-        add('工具和技能', '观察到的 Skill 调用', sum(skills.values()), '次', '只统计实际出现的 skill 工具步骤，按步骤编号去重。')
-        breakdown('Skill 名称', skills, '次', '从该调用的参数 name 读取。')
-        breakdown('工具名称', tools, '个步骤')
+        tool_calls = observed_calls(self.tools)
+        tools = Counter(call.labels[0] for call in tool_calls)
+        tool_failures = Counter(call.labels[0] for call in tool_calls if call.failed)
+        skills = Counter(call.labels[1] or '未记录（Skill 名称缺失）'
+                         for call in tool_calls if call.labels[0] == 'skill')
+        add('工具调用', '工具调用次数', len(tool_calls), '次', '合并两表。同一链路内按工具调用编号去重，缺失时用步骤编号。')
+        add('工具调用', '工具调用失败次数', sum(tool_failures.values()), '次', '有报错记录或工具明确标记失败的调用，每次调用只计一次。')
+        add('工具调用', 'Skill 调用次数', sum(skills.values()), '次', '包含在工具调用次数中。')
+        breakdown('各工具调用次数', tools, '次')
+        breakdown('各工具失败次数', tool_failures, '次')
+        breakdown('各 Skill 调用次数', skills, '次', '从该调用的参数 name 读取。')
 
         valid_attachments = [types for types in self.attachments.values() if types != CONFLICT]
         sizes = Counter(kind for kinds in valid_attachments for kind in kinds)
-        add('附件', '可读取输入的会话根链路', len(valid_attachments), '条链路', '只看输入表的会话根行，排除附件标记冲突。')
-        add('附件', '观察到附件标记', sum(bool(types) for types in valid_attachments), '条链路')
-        add('附件', '附件标记有冲突', len(self.attachments) - len(valid_attachments), '条链路')
-        breakdown('附件扩展名', sizes, '个标记', '按根输入中的附件标记计数，不读取附件。')
+        add('附件', '可读取输入的会话根链路', len(valid_attachments), '个', '只看输入表的会话根行，排除附件标记冲突。')
+        add('附件', '有附件标记的会话链路', sum(bool(types) for types in valid_attachments), '个')
+        add('附件', '附件标记有冲突的会话链路', len(self.attachments) - len(valid_attachments), '个')
+        breakdown('附件扩展名', sizes, '个', '按根输入中的附件标记计数。')
 
-        add('模型和模式', '观察到的引擎模型步骤', len(self.models), '个步骤', '合并两表的 mobile_work.llm 步骤，按步骤编号去重。')
+        model_calls = observed_calls(self.models)
+        add('模型调用', '引擎模型调用次数', len(model_calls), '次', '合并两表。同一链路内按引擎模型调用编号去重，缺失时用步骤编号。')
+        add('模型调用', '引擎模型调用失败次数', sum(call.failed for call in model_calls), '次', '只计模型调用本身的报错，每次调用只计一次。')
         for index, (field, label) in enumerate(zip(MODEL_FIELDS, ('引擎记录模型名', '路由记录模型名', '执行 Agent 名称'))):
-            if field in self.input_columns or field in self.error_columns:
-                breakdown(label, Counter(values[index] or UNKNOWN for values in self.models.values()), '个步骤', f'来源字段 {field}。')
-            else:
-                add(label, '未统计', None, '', f'当前两表缺少 {field}。')
-        add('统计边界', '客户端所选模式', None, '', '现有样例无明确字段，执行 Agent 名称单独展示。')
-        add('统计边界', '记忆使用及纯问答', None, '', '现有样例无明确记忆标记，且缺少完整执行步骤覆盖。')
-        for label in ('模型行', '工具行'):
+            counts = Counter(call.labels[index] for call in model_calls)
+            missing = counts.pop('', 0)
+            if counts:
+                if missing:
+                    counts[f'未记录（调用缺少{label}）'] = missing
+                breakdown(label, counts, '次', f'按模型调用次数统计。来源字段 {field}。')
+        for label in ('模型调用记录', '工具调用记录'):
             if self.unkeyed[label]:
-                add('统计边界', f'{label}缺少关联编号', self.unkeyed[label], '行', '无法可靠去重，未纳入执行步骤统计。')
-        return {'date': day, 'schema_version': 1, 'rows': rows}
+                add('数据范围', f'缺少关联编号的{label}', self.unkeyed[label], '个', '无法可靠去重，另记原始记录数。')
+        return {'date': day, 'schema_version': STATS_SCHEMA_VERSION, 'rows': rows}
