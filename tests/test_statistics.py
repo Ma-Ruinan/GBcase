@@ -4,6 +4,24 @@ from gbcase.statistics import DailyStatistics, MODEL, MODEL_FIELDS, SESSION
 
 
 class DailyStatisticsTests(unittest.TestCase):
+    def test_explicit_skill_request_is_distinct_from_execution(self):
+        stats = DailyStatistics()
+        request = {'trace_id': 'trace-1', 'span_id': 'root', 'span_name': SESSION,
+                   'parent_span_id': '', 'status_code': 'Ok',
+                   'input_value': 'Load [skill demo-ingest] and follow its instructions.'}
+        stats.observe_input(request)
+        stats.observe_input({**request, 'span_id': 'model', 'span_name': MODEL, 'parent_span_id': 'root',
+                             'input_value': 'Please load [skill DEMO-ingest]。'})
+        stats.observe_input({**request, 'trace_id': 'quoted', 'input_value': '例如：Load [skill demo-ingest]'})
+        stats.observe_input({**request, 'trace_id': 'child', 'parent_span_id': 'root'})
+        stats.observe_input({**request, 'trace_id': 'tool-only', 'span_name': 'mobile_work.tool.skill',
+                             'input_value': '{"name":"different-skill"}'})
+        items = {(row['group'], row['item']): row['count'] for row in stats.report('20261125')['rows']}
+        self.assertEqual(items['提示词指定的 Skill', '明确指定 Skill 的链路数'], 1)
+        self.assertEqual(items['各 Skill 被指定的链路数', 'demo-ingest'], 1)
+        self.assertEqual(items['各 Skill 调用观测数', 'different-skill'], 1)
+        self.assertNotIn(('各 Skill 调用次数', 'demo-ingest'), items)
+
     def test_scope_deduplication_and_optional_dimensions(self):
         stats = DailyStatistics()
         root = {'trace_id': 'task', 'span_id': 'root', 'span_name': SESSION,
@@ -41,7 +59,7 @@ class DailyStatisticsTests(unittest.TestCase):
         self.assertEqual(rows['报错范围', '非会话链路'], 1)
         self.assertEqual(rows['报错时段', '2026-11-24 23:00'], 1)
         self.assertEqual(rows['报错时段', '时间缺失或格式无效'], 1)
-        self.assertEqual(rows['各 Skill 调用次数', 'quick-notes'], 1)
+        self.assertEqual(rows['各 Skill 调用观测数', 'quick-notes'], 1)
         self.assertEqual(rows['附件扩展名', 'pdf'], 1)
         self.assertEqual(rows['附件扩展名', 'jpg'], 1)
         self.assertNotIn(('附件扩展名', 'csv'), rows)
@@ -58,15 +76,15 @@ class DailyStatisticsTests(unittest.TestCase):
         stats.observe_input({**error, 'span_id': 'span-other', 'attr.tool.id': '', 'status_code': 'Ok',
                              'attr.tool.success': 'false'})
         model = {**error, 'span_name': MODEL, 'span_id': 'model-1', 'status_code': 'Ok',
-                 'attr.input.x_model_call_id': 'call-1', MODEL_FIELDS[0]: 'demo'}
+                 'attr.input.x_model_call_id': 'call-1', 'input_value': '请总结工单', MODEL_FIELDS[0]: 'demo'}
         stats.observe_input(model)
         stats.observe_error({**model, 'span_id': 'model-1-error'})
         stats.observe_input({**model, 'span_id': 'model-2', 'attr.input.x_model_call_id': 'call-2',
                              MODEL_FIELDS[0]: ''})
         report = stats.report('20261125')
         rows = {(row['group'], row['item']): (row['count'], row['unit']) for row in report['rows']}
-        self.assertEqual(rows['工具调用', '工具调用次数'], (2, '次'))
-        self.assertEqual(rows['各工具失败次数', 'read'], (2, '次'))
+        self.assertEqual(rows['工具调用', '工具调用观测数'], (2, '个'))
+        self.assertEqual(rows['各工具失败观测数', 'read'], (2, '个'))
         self.assertEqual(rows['数据范围', '错误表可识别步骤'], (3, '个'))
         self.assertEqual(rows['模型调用', '引擎模型调用次数'], (2, '次'))
         self.assertEqual(rows['模型调用', '引擎模型调用失败次数'], (1, '次'))

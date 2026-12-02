@@ -22,6 +22,10 @@ ERROR_FIELDS = {
 STATS_SCHEMA_VERSION = 2
 CONFLICT = '记录冲突'
 ATTACHMENT = re.compile(r'\[附件文件[:：]([^\]\r\n]*)\]')
+LOAD_SKILL = re.compile(
+    r'\A\s*(?:please[ \t]+)?load[ \t]+\[skill[ \t]+([a-z0-9][a-z0-9_.-]{0,127})\](?=$|[\s.,!?;:。，！？])',
+    re.IGNORECASE | re.ASCII,
+)
 EXTENSION = re.compile(r'\.([A-Za-z0-9]{1,12})\Z')
 LABEL = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_./:@+-]{0,119}\Z')
 TYPE_PREFIX = re.compile(r'^([\w.]+(?:Error|Exception))\b(?=\s*[:：])', re.IGNORECASE)
@@ -53,6 +57,10 @@ class Call:
     call_id: str
     labels: tuple
     failed: bool
+
+    @property
+    def counted_by_span(self):
+        return self.call_id in ('', CONFLICT)
 
 
 def merge_call(records, key, event):
@@ -145,6 +153,7 @@ class DailyStatistics:
         self.errors = {}
         self.models = {}
         self.tools = {}
+        self.requested_skills = set()
         self.attachments = {}
         self.unkeyed = Counter()
 
@@ -182,8 +191,12 @@ class DailyStatistics:
         if trace:
             self.input_traces.add(trace)
         self.observe_execution(row, trace, span)
-        if (trace and row['span_name'] == SESSION and row.get('parent_span_id') == ''
-                and row.get('trace_root_span_name', '') in ('', SESSION)):
+        is_root = (row['span_name'] == SESSION and row.get('parent_span_id') == ''
+                   and row.get('trace_root_span_name', '') in ('', SESSION))
+        if trace and (is_root or row['span_name'] == MODEL):
+            if match := LOAD_SKILL.match(row['input_value']):
+                self.requested_skills.add((trace, match[1].lower()))
+        if trace and is_root:
             self.observe_root(trace, row['status_code'])
             text = row['input_value']
             if text.strip():
@@ -268,12 +281,33 @@ class DailyStatistics:
         tool_failures = Counter(call.labels[0] for call in tool_calls if call.failed)
         skills = Counter(call.labels[1] or '未记录（Skill 名称缺失）'
                          for call in tool_calls if call.labels[0] == 'skill')
-        add('工具调用', '工具调用次数', len(tool_calls), '次', '合并两表。同一链路内按工具调用编号去重，缺失时用步骤编号。')
-        add('工具调用', '工具调用失败次数', sum(tool_failures.values()), '次', '有报错记录或工具明确标记失败的调用，每次调用只计一次。')
-        add('工具调用', 'Skill 调用次数', sum(skills.values()), '次', '包含在工具调用次数中。')
-        breakdown('各工具调用次数', tools, '次')
-        breakdown('各工具失败次数', tool_failures, '次')
-        breakdown('各 Skill 调用次数', skills, '次', '从该调用的参数 name 读取。')
+        tool_by_span = sum(call.counted_by_span for call in tool_calls)
+        tool_failures_by_span = sum(call.counted_by_span and call.failed for call in tool_calls)
+        skills_by_span = sum(call.counted_by_span and call.labels[0] == 'skill' for call in tool_calls)
+        tool_note = '合并两表。同一链路内按工具调用编号去重。'
+        if tool_by_span:
+            tool_note += f'其中 {tool_by_span} 个按步骤计数，同一调用的多个步骤可能分别计数。'
+        failure_note = '有报错记录或工具明确标记失败的调用。'
+        if tool_failures_by_span:
+            failure_note += f'其中 {tool_failures_by_span} 个按步骤计数。'
+        add('工具调用', '工具调用观测数' if tool_by_span else '工具调用次数',
+            len(tool_calls), '个' if tool_by_span else '次', tool_note)
+        add('工具调用', '工具失败观测数' if tool_failures_by_span else '工具调用失败次数',
+            sum(tool_failures.values()), '个' if tool_failures_by_span else '次', failure_note)
+        add('工具调用', 'Skill 调用观测数' if skills_by_span else 'Skill 调用次数',
+            sum(skills.values()), '个' if skills_by_span else '次', '包含在工具调用统计中。')
+        breakdown('各工具调用观测数' if tool_by_span else '各工具调用次数', tools, '个' if tool_by_span else '次')
+        breakdown('各工具失败观测数' if tool_failures_by_span else '各工具失败次数',
+                  tool_failures, '个' if tool_failures_by_span else '次')
+        breakdown('各 Skill 调用观测数' if skills_by_span else '各 Skill 调用次数',
+                  skills, '个' if skills_by_span else '次', '从该调用的参数 name 读取。')
+        if self.requested_skills:
+            counts = Counter(skill for _, skill in self.requested_skills)
+            add('提示词指定的 Skill', '明确指定 Skill 的链路数',
+                len({trace for trace, _ in self.requested_skills}), '个',
+                '在根会话或模型的输入中识别开头的 Load [skill 名称]。')
+            breakdown('各 Skill 被指定的链路数', counts, '个',
+                      '同一链路同一名称计一个。已执行的调用按工具记录另外统计。')
 
         valid_attachments = [types for types in self.attachments.values() if types != CONFLICT]
         sizes = Counter(kind for kinds in valid_attachments for kind in kinds)
@@ -283,15 +317,25 @@ class DailyStatistics:
         breakdown('附件扩展名', sizes, '个', '按根输入中的附件标记计数。')
 
         model_calls = observed_calls(self.models)
-        add('模型调用', '引擎模型调用次数', len(model_calls), '次', '合并两表。同一链路内按引擎模型调用编号去重，缺失时用步骤编号。')
-        add('模型调用', '引擎模型调用失败次数', sum(call.failed for call in model_calls), '次', '只计模型调用本身的报错，每次调用只计一次。')
+        model_by_span = sum(call.counted_by_span for call in model_calls)
+        model_failures_by_span = sum(call.counted_by_span and call.failed for call in model_calls)
+        model_note = '合并两表。同一链路内按引擎模型调用编号去重。'
+        if model_by_span:
+            model_note += f'其中 {model_by_span} 个按引擎模型步骤计数。'
+        model_failure_note = '只计模型调用本身的报错。'
+        if model_failures_by_span:
+            model_failure_note += f'其中 {model_failures_by_span} 个按引擎模型步骤计数。'
+        add('模型调用', '引擎模型调用观测数' if model_by_span else '引擎模型调用次数',
+            len(model_calls), '个' if model_by_span else '次', model_note)
+        add('模型调用', '引擎模型失败观测数' if model_failures_by_span else '引擎模型调用失败次数',
+            sum(call.failed for call in model_calls), '个' if model_failures_by_span else '次', model_failure_note)
         for index, (field, label) in enumerate(zip(MODEL_FIELDS, ('引擎记录模型名', '路由记录模型名', '执行 Agent 名称'))):
             counts = Counter(call.labels[index] for call in model_calls)
             missing = counts.pop('', 0)
             if counts:
                 if missing:
                     counts[f'未记录（调用缺少{label}）'] = missing
-                breakdown(label, counts, '次', f'按模型调用次数统计。来源字段 {field}。')
+                breakdown(label, counts, '个' if model_by_span else '次', f'同本批引擎模型调用的统计方式。来源字段 {field}。')
         for label in ('模型调用记录', '工具调用记录'):
             if self.unkeyed[label]:
                 add('数据范围', f'缺少关联编号的{label}', self.unkeyed[label], '个', '无法可靠去重，另记原始记录数。')
