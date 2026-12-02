@@ -12,6 +12,7 @@ def export_xlsx(directory,dates,book):
 
     workbook=Workbook(write_only=True)
     intro=workbook.create_sheet('说明及概况')
+    statistics = workbook.create_sheet('每日统计')
     sheets={d:workbook.create_sheet(d.capitalize()+' Case') for d in ('good','bad')}
     columns=['序号','等级','完整提示词','判定理由','关键证据','判定来源','规则编号','trace_id','来源记录']
 
@@ -37,8 +38,23 @@ def export_xlsx(directory,dates,book):
     for sheet in sheets.values():
         headers(sheet,columns,[9,13,94,47,59,25,20,38,38])
     summaries=[]
+    headers(statistics, ['导出批次', '分类', '统计项', '数量', '单位', '统计口径'], [15, 23, 33, 12, 13, 67])
+    stats_rows = 1
     for day in dates:
         summaries.append(json.loads((directory/day/'summary.json').read_text(encoding='utf-8')))
+        stats_file = directory / day / 'daily_stats.json'
+        if stats_file.exists():
+            daily_stats = json.loads(stats_file.read_text(encoding='utf-8'))
+            if daily_stats['date'] != day or daily_stats['schema_version'] != 1:
+                raise ValueError(f'{stats_file} 的日期或统计版本不匹配')
+            for entry in daily_stats['rows']:
+                values = [day, entry['group'], entry['item'], entry['count'], entry['unit'], entry['note']]
+                statistics.append([cell(statistics, value) for value in values])
+                stats_rows += 1
+        else:
+            values = [day, '统计边界', '暂无统计', None, '', '此批次使用旧版程序生成。用原始 CSV 重新运行后可生成每日统计。']
+            statistics.append([cell(statistics, value) for value in values])
+            stats_rows += 1
         for row in read_jsonl(directory/day/'cases.jsonl'):
             direction=row['direction']
             sheet=sheets[direction]
@@ -61,9 +77,11 @@ def export_xlsx(directory,dates,book):
                      row['decision_source'],row['rule_id'],row['trace_id'],source]
             sheet.append([item if i==2 else cell(sheet,item) for i,item in enumerate(payload)])
 
+    statistics.auto_filter.ref = f'A1:F{stats_rows}'
     headers(intro,['项目','说明'],[25,108])
     blocks=[('规则版本',', '.join(sorted({s['rule_version'] for s in summaries}))),
             ('最终案例',f"Good {order['good']} 条，Bad {order['bad']} 条。"),
+            ('每日统计','按导出批次统计样本所见的记录。报错时段保留 CSV 里的日期和时区标记。数量空白表示无法可靠统计。'),
             ('模型实际复核',f"发送 {sum(d['llm'].get('sent',0) for d in summaries)} 条，定级 {sum(d['llm'].get('graded',0) for d in summaries)} 条。"),
             ('完整输入','提示词原字保存。Excel 无法保存的长文本或特殊字符见随附全文和 cases.jsonl。' if references else '提示词保留原始文字、标点和换行。')]
     for summary in summaries:

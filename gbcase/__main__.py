@@ -2,6 +2,7 @@ import argparse
 import json
 import re
 import time
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -15,6 +16,11 @@ DEFAULT_RULES=Path(__file__).resolve().parent.parent/'rules'/'rules.json'
 def date_list(parser,days):
     if len(set(days))!=len(days) or any(not re.fullmatch(r'\d{8}',day) for day in days):
         parser.error('日期须为不重复的 YYYYMMDD')
+    for day in days:
+        try:
+            datetime.strptime(day, '%Y%m%d')
+        except ValueError:
+            parser.error(f'无效日期：{day}')
 
 
 def main(argv=None):
@@ -28,7 +34,7 @@ def main(argv=None):
     run.add_argument('--dates',nargs='+',required=True)
     run.add_argument('--llm-limit',type=int,default=0,help='每天允许发送的最多条数，0 表示关闭')
     run.add_argument('--review-prompt',type=Path)
-    run.add_argument('--xlsx',action='store_true',help='另生成三页 Excel（需要 openpyxl）')
+    run.add_argument('--xlsx',action='store_true',help='另生成四页 Excel（需要 openpyxl）')
     export=actions.add_parser('export',help='从已完成的结果目录生成 Excel')
     export.add_argument('--out',type=Path,required=True)
     export.add_argument('--dates',nargs='+',required=True)
@@ -57,7 +63,10 @@ def main(argv=None):
             start=time.perf_counter()
             with TemporaryDirectory(dir=args.out,prefix='.work-') as work:
                 staging=Path(work)/day
-                summary=run_day(args.data_root/day,staging,day,book)
+                source = args.data_root / day
+                if not (source / 'input_values1.csv').exists() and (source / day).is_dir():
+                    source = source / day
+                summary=run_day(source,staging,day,book)
                 summary['field_seconds']=round(time.perf_counter()-start,3)
                 if invoke:
                     model_start=time.perf_counter()

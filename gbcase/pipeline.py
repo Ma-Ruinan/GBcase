@@ -7,12 +7,14 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .statistics import DailyStatistics, ERROR_FIELDS, INPUT_FIELDS
+
 
 csv.field_size_limit(2**31-1)
 OUTPUT_FIELDS = ('attr.output.value','status_message','res.app.version','res.os.type')
 
 
-def csv_rows(path, required, optional=()):
+def csv_rows(path, required, optional=(), *, on_header=None):
     with path.open(encoding='utf-8-sig',newline='') as file:
         reader=csv.reader(file,strict=True)
         headers=next(reader,[])
@@ -20,6 +22,8 @@ def csv_rows(path, required, optional=()):
         missing=set(required)-positions.keys()
         if missing or len(headers)!=len(positions):
             raise ValueError(f'{path} 缺列或存在重复列：{sorted(missing)}')
+        if on_header is not None:
+            on_header(headers)
         fields=[(name,positions[name]) for name in set(required)|set(optional) if name in positions]
         for record,values in enumerate(reader,2):
             if len(values)!=len(headers):
@@ -72,11 +76,14 @@ def keep_candidate(db,row,rule,day,number,guard_fields):
 def run_day(input_dir, output_dir, day, book):
     counts=Counter()
     hits=Counter()
+    statistics = DailyStatistics()
     output_dir.mkdir(parents=True,exist_ok=False)
     with TemporaryDirectory(prefix='gbcase-') as temp, closing(sqlite3.connect(Path(temp)/'index.sqlite3')) as db:
         setup_index(db)
-        for number,row in csv_rows(input_dir/'input_values1.csv',book.required_input,OUTPUT_FIELDS):
+        for number,row in csv_rows(input_dir/'input_values1.csv', book.required_input,
+                                  {*OUTPUT_FIELDS, *INPUT_FIELDS}, on_header=statistics.input_columns.update):
             counts['input_rows']+=1
+            statistics.observe_input(row)
             row['trace_id']=row['trace_id'].strip()
             if not row['trace_id']:
                 counts['no_trace']+=1
@@ -98,8 +105,10 @@ def run_day(input_dir, output_dir, day, book):
 
         selected={row[0] for row in db.execute('SELECT trace FROM candidate')}
         statuses=defaultdict(set)
-        for _,error in csv_rows(input_dir/'error_spans.csv',{'trace_id','root_status'}):
+        for _,error in csv_rows(input_dir/'error_spans.csv', {'trace_id','root_status'}, ERROR_FIELDS,
+                               on_header=statistics.error_columns.update):
             counts['error_rows']+=1
+            statistics.observe_error(error)
             trace=error['trace_id']
             if trace in selected or (trace!=trace.strip() and trace.strip() in selected):
                 statuses[trace.strip()].add(error['root_status'].strip())
@@ -128,6 +137,8 @@ def run_day(input_dir, output_dir, day, book):
                 if item['grade']:
                     counts[item['grade']]+=1
 
+    stats_path = output_dir / 'daily_stats.json'
+    stats_path.write_text(json.dumps(statistics.report(day), ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     return {'date':day,'rule_version':book.version,'counts':dict(counts),'rule_hits':dict(hits)}
 
 
