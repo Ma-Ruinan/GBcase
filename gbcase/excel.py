@@ -1,8 +1,28 @@
 import json
+import math
 from collections import Counter
 
 from .pipeline import read_jsonl
 from .statistics import STATS_SCHEMA_VERSION
+
+
+CASE_COLUMNS = [
+    '序号', '等级', '完整提示词', '归纳的问题', '判定理由', '关键证据', '复核要点',
+    '答复摘录', '本步骤报错摘录', '同链路报错步骤数', '关联报错及错误表定位', '判定来源', '规则编号',
+    'trace_id', 'session_id', '消息 ID', 'span_id', 'parent_span_id', '本步骤名', '本步骤状态',
+    '根步骤名', '错误表根状态', '模型结束原因', '记录开始时间', '步骤耗时（ms）', '链路耗时（ms）',
+    '客户端版本', '系统', '链路服务统计摘录', '输入表定位',
+]
+CASE_WIDTHS = [8, 10, 74, 36, 48, 61, 52, 67, 60, 19, 67, 24, 25, 37, 36, 36, 23,
+               23, 31, 16, 29, 17, 19, 28, 18, 18, 17, 13, 58, 40]
+
+
+def milliseconds(value):
+    try:
+        result = float(value)
+    except (ValueError, TypeError):
+        return None
+    return result if math.isfinite(result) and result >= 0 else None
 
 
 def export_xlsx(directory,dates,book):
@@ -10,33 +30,40 @@ def export_xlsx(directory,dates,book):
     from openpyxl.cell import WriteOnlyCell
     from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
     from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
 
     workbook=Workbook(write_only=True)
     intro=workbook.create_sheet('说明及概况')
     statistics = workbook.create_sheet('每日统计')
     sheets={d:workbook.create_sheet(d.capitalize()+' Case') for d in ('good','bad')}
-    columns=['序号','等级','完整提示词','判定理由','关键证据','判定来源','规则编号','trace_id','来源记录']
+    alignment = Alignment(horizontal='left',vertical='top',wrap_text=True)
+    header_fill = PatternFill('solid',fgColor='1C3952')
+    header_font = Font(color='FFFFFF',bold=True)
 
     def cell(sheet,value,headline=False):
         target=WriteOnlyCell(sheet,value=value)
         if isinstance(value,str):
             target.data_type='s'
-        target.alignment=Alignment(horizontal='left',vertical='top',wrap_text=True)
+        target.alignment=alignment
         if headline:
-            target.fill=PatternFill('solid',fgColor='1C3952')
-            target.font=Font(color='FFFFFF',bold=True)
+            target.fill=header_fill
+            target.font=header_font
         return target
 
-    def headers(sheet,values,widths):
-        sheet.freeze_panes='A2'
-        for i,width in enumerate(widths,65):
-            sheet.column_dimensions[chr(i)].width=width
+    def headers(sheet,values,widths,freeze='A2'):
+        sheet.freeze_panes=freeze
+        for i,width in enumerate(widths,1):
+            sheet.column_dimensions[get_column_letter(i)].width=width
         sheet.append([cell(sheet,value,True) for value in values])
+
+    def excerpt(value, limit):
+        clean = ILLEGAL_CHARACTERS_RE.sub('', value or '')
+        return clean if len(clean) <= limit else clean[:limit] + '…（已截取）'
 
     tally=Counter()
     order=Counter()
     for sheet in sheets.values():
-        headers(sheet,columns,[9,13,94,47,59,25,20,38,38])
+        headers(sheet,CASE_COLUMNS,CASE_WIDTHS,freeze='C2')
     summaries=[]
     headers(statistics, ['导出批次', '分类', '统计项', '数量', '单位', '统计方式'], [15, 23, 38, 12, 9, 68])
     stats_rows = 1
@@ -68,19 +95,38 @@ def export_xlsx(directory,dates,book):
                 original=cell(sheet,'查看完整提示词（超出 Excel 单格容量或含不可显示字符）')
                 original.hyperlink=f'长提示词/{participant}'
             proof=row.get('evidence') or row.get('status_message') or row.get('attr.output.value','')
-            info=lambda text: ILLEGAL_CHARACTERS_RE.sub('',text or '')[:1000]
-            payload=[order[direction],row['grade'],original,info(row['reason']),info(proof),
-                     row['decision_source'],row['rule_id'],row['trace_id'],source]
+            if row.get('evidence_redacted'):
+                proof = '（脱敏引用）' + proof
+            linked = '\n'.join(
+                f"error_spans.csv 第 {error['source_record']} 条 · {error['span_name']} · "
+                f"{error['attr.error.type']} · {excerpt(error['status_message'], 210)}"
+                for error in row.get('related_errors', [])
+            )
+            payload = [order[direction], row['grade'], original, excerpt(row.get('issue'), 400),
+                       excerpt(row['reason'], 1000), excerpt(proof, 1000), excerpt(row.get('review_question'), 600),
+                       excerpt(row.get('attr.output.value'), 4500), excerpt(row.get('status_message'), 2400),
+                       row.get('related_error_count'), linked, row['decision_source'], row['rule_id'],
+                       row['trace_id'], row.get('session_id', ''), row.get('attr.input.x_msg_id', ''),
+                       row.get('span_id', ''), row.get('parent_span_id',''), row.get('span_name', ''),
+                       row.get('status_code', ''), row.get('trace_root_span_name', ''),
+                       ' / '.join(value for value in row.get('root_statuses', []) if value),
+                       row.get('attr.llm.finish_reason', ''), row.get('start_time', ''),
+                       milliseconds(row.get('duration_ms')), milliseconds(row.get('trace_duration_ms')),
+                       row.get('res.app.version', ''), row.get('res.os.type', ''),
+                       excerpt(row.get('service_stats_json'), 2200), source]
             sheet.append([item if i==2 else cell(sheet,item) for i,item in enumerate(payload)])
 
+    for direction, sheet in sheets.items():
+        sheet.auto_filter.ref = f'A1:{get_column_letter(len(CASE_COLUMNS))}{order[direction] + 1}'
     statistics.auto_filter.ref = f'A1:F{stats_rows}'
     headers(intro,['项目','说明'],[25,108])
     blocks=[('最终案例',f"Good {order['good']} 条，Bad {order['bad']} 条。"),
-            ('模型实际复核',f"发送 {sum(d['llm'].get('sent',0) for d in summaries)} 条，定级 {sum(d['llm'].get('graded',0) for d in summaries)} 条。")]
+            ('模型实际复核',f"发送 {sum(d['llm'].get('sent',0) for d in summaries)} 条，定级 {sum(d['llm'].get('graded',0) for d in summaries)} 条。"),
+            ('复核数据','案例按 trace_id 汇总。错误表定位最多列出三个报错步骤，输入表定位指向提示词和答复原文。')]
     for summary in summaries:
         counts=summary['counts']
-        blocks.append((summary['date'],f"检查 {counts.get('input_rows',0)} 条输入，字段规则定级 {counts.get('graded',0)} 条，LLM 复核定级 {summary['llm'].get('graded',0)} 条。"))
-    blocks.extend((grade,f'{tally[grade]} 条。{description}。')
+        blocks.append((summary['date'],f"检查 {counts.get('input_rows',0)} 条输入，字段规则定级 {counts.get('graded',0)} 条，字段待核查 {counts.get('local_review',0)} 条，进入 LLM 候选队列 {counts.get('model_review',0)} 条。"))
+    blocks.extend((grade,f'{tally[grade]} 条。{description.rstrip("。")}。')
                   for levels in book.grades.values() for grade,description in levels.items())
     for label,text in blocks:
         intro.append([cell(intro,label),cell(intro,text)])

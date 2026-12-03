@@ -83,6 +83,8 @@ class Rule:
     when: object
     spans: frozenset
     statuses: frozenset
+    issue: str
+    review_question: str
 
 
 class RuleBook:
@@ -139,8 +141,14 @@ class RuleBook:
                 self.required_input.update(fields-self.derived)
                 if name=='after_join':
                     self.guard_fields.update(fields)
-                group.append(Rule(identifier,action,direction,grade,item['reason'],int(item['priority']),test,
-                                  frozenset(scope.get('span_name',[])),frozenset(scope.get('status_code',[]))))
+                reason = item['reason']
+                issue = item.get('issue', '')
+                review_question = item.get('review_question', '')
+                if not all(isinstance(value, str) for value in (reason, issue, review_question)):
+                    raise ValueError(f'{identifier} 的理由、问题和复核线索须为文字')
+                group.append(Rule(identifier,action,direction,grade,reason,int(item['priority']),test,
+                                  frozenset(scope.get('span_name',[])),frozenset(scope.get('status_code',[])),
+                                  issue,review_question))
             kinds[name]=sorted(group,key=lambda rule:rule.priority,reverse=True)
         self.rules=kinds['rules']
         self.guards=kinds['after_join']

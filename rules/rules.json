@@ -1,31 +1,59 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "grades": {
-    "good": {"G1":"明确要求均达到", "G2":"核心要求达到"},
+    "good": {
+      "G1": "全部明确要求均有交付或答复证据，且没有已证实的缺陷。",
+      "G2": "核心要求已有答复或交付证据，其他细节证据不足，且没有已证实的缺陷。"
+    },
     "bad": {
-      "B1":"有记录证明发生了严重后果",
-      "B2":"系统侧关键环节失败，根会话报错",
-      "B3":"明确的执行限制或关键结果缺失阻断任务",
-      "B4":"任务完成，用户付出了明显的额外成本",
-      "B5":"用户遇到轻微问题，仍能正常使用结果"
+      "B1": "有证据表明发生了严重后果，例如不可逆的数据损失或范围明确的泄露。",
+      "B2": "执行因已确认的系统或依赖服务故障而终止，核心目标未完成。",
+      "B3": "已确认的输入或执行限制阻断核心目标，或有证据证明关键结果缺失。",
+      "B4": "核心目标最终完成，但有证据表明用户承担了明显额外成本。",
+      "B5": "核心结果可用，且能确认存在轻微缺陷。"
     }
   },
-  "anchor_spans": ["mobile_work.session", "mobile_work.llm"],
-  "input_cleanup": ["<mobilework-attachment-policy>.*?</mobilework-attachment-policy>", "\\[附件文件:[^\\]]*\\]"],
+  "anchor_spans": [
+    "mobile_work.session",
+    "mobile_work.llm"
+  ],
+  "input_cleanup": [
+    "<mobilework-attachment-policy>.*?</mobilework-attachment-policy>",
+    "\\[附件文件:[^\\]]*\\]"
+  ],
   "rules": [
     {"id":"INPUT-EMPTY","priority":1000,"action":"drop","when":{"field":"input_body","op":"empty"},"reason":"没有可识别的用户输入"},
     {"id":"INPUT-CONTINUATION","priority":990,"action":"drop","when":{"field":"input_body","op":"fullmatch","value":"(?:继续|请继续|继续。需要重新确认你不确定的问题吗|继续执行|继续执行未完成任务|继续处理|好的|好|确认|同意|可以|可以了|可以继续吗|你之前成功经验呢|写|重试|重试一下|请重试|结束接管|人工接管|人工接管登录系统后继续处理|你先停下来休息一会儿吧)[\\s。？！!?，,]*"},"reason":"输入只是续问或操作信号"},
-    {"id":"BAD-MODEL","priority":800,"action":"graded","direction":"bad","grade":"B2","scope":{"span_name":["mobile_work.session"],"status_code":["Error"]},"when":{"all":[{"field":"trace_root_span_name","op":"equals","value":"mobile_work.session"},{"field":"parent_span_id","op":"empty"},{"field":"status_message","op":"regex","value":"Model not found:"}]},"reason":"根会话因指定模型不存在而失败"},
-    {"id":"BAD-STORAGE","priority":790,"action":"graded","direction":"bad","grade":"B2","scope":{"span_name":["mobile_work.session"],"status_code":["Error"]},"when":{"all":[{"field":"trace_root_span_name","op":"equals","value":"mobile_work.session"},{"field":"parent_span_id","op":"empty"},{"field":"status_message","op":"regex","value":"Failed query:.*?insert\\s+into\\s+\"(?:part|session_message)\""}]},"reason":"根会话因写入会话或消息记录失败"},
-    {"id":"BAD-CONTEXT","priority":780,"action":"graded","direction":"bad","grade":"B3","scope":{"span_name":["mobile_work.session"],"status_code":["Error"]},"when":{"all":[{"field":"trace_root_span_name","op":"equals","value":"mobile_work.session"},{"field":"parent_span_id","op":"empty"},{"field":"status_message","op":"regex","value":"ContextOverflowError:"}]},"reason":"根会话受上下文长度限制而终止"},
-    {"id":"CHECK-END","priority":700,"action":"local_review","scope":{"span_name":["mobile_work.session"],"status_code":["Error"]},"when":{"all":[{"field":"trace_root_span_name","op":"equals","value":"mobile_work.session"},{"field":"parent_span_id","op":"empty"},{"field":"status_message","op":"regex","value":"Aborted|cancelled|canceled|会话中止|Unauthorized:|需要统一身份认证"}]},"reason":"当前字段不足以区分预期操作与技术失败"},
-    {"id":"CHECK-FACTS","priority":390,"action":"local_review","scope":{"span_name":["mobile_work.llm"],"status_code":["Ok"]},"when":{"all":[{"field":"attr.output.value","op":"not_empty"},{"any":[{"field":"input_body","op":"regex","value":"选股|股票|个股|股价|实时行情|交易策略"},{"all":[{"field":"attr.output.value","op":"regex","value":"基于公开市场信息|市场可行性研判"},{"field":"attr.output.value","op":"regex","value":"亿元|万元|中标|资本开支|同比"}]}]}]},"reason":"正向结论依赖现有记录无法独立验证的市场或业务数据"},
-    {"id":"GOOD-TEXT","priority":300,"action":"model_review","direction":"good","scope":{"span_name":["mobile_work.llm"],"status_code":["Ok"]},"when":{"all":[{"field":"attr.llm.finish_reason","op":"in","value":["stop","tool-calls"]},{"field":"input_body","op":"regex","value":"规划|可行性|怎么|如何|怎样|为什么|能做到[吗？?]|能否|可以.{0,12}吗|是什么|什么意思|有什么|有哪些|区别|给.{0,8}(?:建议|思路)|先评估|实现方案|解释"},{"field":"attr.output.value","op":"length_at_least","value":100},{"not":{"field":"attr.output.value","op":"regex","value":"##\\s*Goal.*?##\\s*(?:Progress|Current State)|^(?:我现在开始|我先查一下|我先看一下|还没改|尚未完成|正在处理|现在开始执行)|^\\s*<(?:tool_call|parameter)"}}]},"reason":"已有文本输出可对照用户的咨询要求"}
+    {"id":"BAD-MODEL","priority":800,"action":"graded","direction":"bad","grade":"B2","scope":{"span_name":["mobile_work.session"],"status_code":["Error"]},"when":{"all":[{"field":"trace_root_span_name","op":"equals","value":"mobile_work.session"},{"field":"parent_span_id","op":"empty"},{"field":"status_message","op":"regex","value":"Model not found:"}]},"reason":"根会话因指定模型不存在而失败","issue":"本轮引用的模型不存在","review_question":"核对所选模型、模型权限和当时的路由配置。"},
+    {"id":"BAD-STORAGE","priority":790,"action":"graded","direction":"bad","grade":"B2","scope":{"span_name":["mobile_work.session"],"status_code":["Error"]},"when":{"all":[{"field":"trace_root_span_name","op":"equals","value":"mobile_work.session"},{"field":"parent_span_id","op":"empty"},{"field":"status_message","op":"regex","value":"Failed query:.*?insert\\s+into\\s+\"(?:part|session_message)\""}]},"reason":"根会话因写入会话或消息记录失败","issue":"会话或消息记录写入失败","review_question":"核对写入失败的记录类型、客户端版本及可复现条件。"},
+    {"id":"BAD-CONTEXT","priority":780,"action":"graded","direction":"bad","grade":"B3","scope":{"span_name":["mobile_work.session"],"status_code":["Error"]},"when":{"all":[{"field":"trace_root_span_name","op":"equals","value":"mobile_work.session"},{"field":"parent_span_id","op":"empty"},{"field":"status_message","op":"regex","value":"ContextOverflowError:"}]},"reason":"根会话受上下文长度限制而终止","issue":"输入超出模型上下文长度","review_question":"核对是否有文件、长对话或预检限制导致本轮被阻断。"},
+    {"id":"BAD-MODEL-UPSTREAM","priority":775,"action":"graded","scope":{"span_name":["mobile_work.session"],"status_code":["Error"]},"when":{"all":[{"field":"trace_root_span_name","op":"equals","value":"mobile_work.session"},{"field":"parent_span_id","op":"empty"},{"field":"status_message","op":"regex","value":"^\\s*(?:(?:APIError|UnknownError):\\s*)?[\"\\']?(?:Model HTTP 50[23]\\b|503 Service Unavailable\\b|502 Bad Gateway\\b|litellm\\.BadGatewayError\\b)"}]},"issue":"模型上游服务报错","reason":"根会话因模型 HTTP 502/503 或明确的网关故障终止","review_question":"核对模型上游为何返回 502/503，以及是否有同时间段的服务异常。","direction":"bad","grade":"B2"},
+    {"id":"BAD-TOOL-SETTLEMENT","priority":770,"action":"graded","scope":{"span_name":["mobile_work.session"],"status_code":["Error"]},"when":{"all":[{"field":"trace_root_span_name","op":"equals","value":"mobile_work.session"},{"field":"parent_span_id","op":"empty"},{"field":"status_message","op":"regex","value":"^\\s*(?:UnknownError:\\s*)?[\"\\']?V2 tool settlement has no owning assistant message\\b"}]},"issue":"工具结果找不到所属助手消息","reason":"根会话因工具结果无法关联到所属助手消息终止","review_question":"核对这次工具调用和助手消息的关联过程，以及是否和重试或中止顺序有关。","direction":"bad","grade":"B2"},
+    {"id":"CHECK-MEDIA-TYPE","priority":710,"action":"local_review","scope":{"span_name":["mobile_work.session"],"status_code":["Error"]},"when":{"all":[{"field":"trace_root_span_name","op":"equals","value":"mobile_work.session"},{"field":"parent_span_id","op":"empty"},{"field":"status_message","op":"regex","value":"^\\s*(?:(?:UnknownError|APIError):\\s*)?[\"\\']?file part media type [\\w./+-]+.{0,24}(?:not supported|unsupported)"}]},"issue":"文件媒体类型被拒绝","reason":"需区分文件格式确实超出支持范围和客户端或服务识别异常","review_question":"对照原始附件扩展名、上报媒体类型及实际支持范围，确认阻断原因。"},
+    {"id":"CHECK-END","priority":700,"action":"local_review","scope":{"span_name":["mobile_work.session"],"status_code":["Error"]},"when":{"all":[{"field":"trace_root_span_name","op":"equals","value":"mobile_work.session"},{"field":"parent_span_id","op":"empty"},{"field":"status_message","op":"regex","value":"Aborted|cancelled|canceled|会话中止|Unauthorized:|需要统一身份认证"}]},"reason":"当前字段不足以区分预期操作与技术失败","issue":"中止或鉴权结果待确认","review_question":"核对触发中止的来源及更早出现的子步骤错误。"},
+    {"id":"CHECK-FACTS","priority":390,"action":"local_review","scope":{"span_name":["mobile_work.llm"],"status_code":["Ok"]},"when":{"all":[{"field":"attr.output.value","op":"not_empty"},{"any":[{"field":"input_body","op":"regex","value":"选股|股票|个股|股价|实时行情|交易策略"},{"all":[{"field":"attr.output.value","op":"regex","value":"基于公开市场信息|市场可行性研判"},{"field":"attr.output.value","op":"regex","value":"亿元|万元|中标|资本开支|同比"}]}]}]},"reason":"正向结论依赖现有记录无法独立验证的市场或业务数据","issue":"答复依赖待核实的外部信息","review_question":"核对答复依赖的实时数据、市场信息或业务证据。"},
+    {"id":"CHECK-PREVIOUS-CLAIM","priority":375,"action":"local_review","scope":{"span_name":["mobile_work.llm"],"status_code":["Ok"]},"when":{"all":[{"field":"attr.llm.finish_reason","op":"in","value":["stop","tool-calls"]},{"any":[{"field":"input_body","op":"regex","value":"规划|可行性|怎么|如何|怎样|为什么|能做到[吗？?]|能否|可以.{0,12}吗|是什么|什么意思|有什么|有哪些|区别|给.{0,8}(?:建议|思路)|先评估|实现方案|解释"},{"field":"input_body","op":"regex","value":"^(?:请|帮我|给我|用中文).{0,8}(?:翻译|改写|润色|概括|总结|说明|介绍|列出)"}]},{"field":"attr.output.value","op":"length_at_least","value":45},{"not":{"field":"input_body","op":"regex","value":"^\\s*【已有记忆】|^(?:怎么(?:继续|改|发布|弄)|(?:然后|接下来)呢)(?:呢|呀|啊)?[？?。！! ]*$"}},{"field":"attr.output.value","op":"regex","value":"(?:上次|上一轮|此前).{0,12}(?:全盘搜过|实测核验过|实测验证过|全量核查过)"}]},"issue":"关键结论依赖之前的系统检查或实测声明","reason":"现有答复提到此前完成过检查，当前记录没有对应结果供复核","review_question":"定位回复声称已经检查或验证的原始记录，核对关键状态。"},
+    {"id":"GOOD-DIRECT-ANSWER","priority":345,"action":"model_review","direction":"good","scope":{"span_name":["mobile_work.llm"],"status_code":["Ok"]},"when":{"all":[{"field":"attr.llm.finish_reason","op":"equals","value":"stop"},{"any":[{"field":"input_body","op":"regex","value":"规划|可行性|怎么|如何|怎样|为什么|能做到[吗？?]|能否|可以.{0,12}吗|是什么|什么意思|有什么|有哪些|区别|给.{0,8}(?:建议|思路)|先评估|实现方案|解释"},{"field":"input_body","op":"regex","value":"^(?:请|帮我|给我|用中文).{0,8}(?:翻译|改写|润色|概括|总结|说明|介绍|列出)"}]},{"field":"attr.output.value","op":"length_at_least","value":45},{"not":{"field":"input_body","op":"regex","value":"^\\s*【已有记忆】|^(?:怎么(?:继续|改|发布|弄)|(?:然后|接下来)呢)(?:呢|呀|啊)?[？?。！! ]*$"}},{"not":{"field":"attr.output.value","op":"regex","value":"^\\s*(?:我(?:现在|接下来|这就)?(?:先|需要先|会先|将先|准备|正在|开始|马上|尝试|来确认|得先)|好的[，。！! ]*我(?:来|先|需要|去|会|将)|让我先|接下来我|稍等|现在开始|暂未|还没|尚未完成|正在处理|(?:OK[，,。 ]*)?会话已就绪|<tool_call|<parameter)|##\\s*Goal.*?##\\s*(?:Progress|Current State)|我(?:必须|仍需|还得|还要)先.{0,20}(?:修|查|核对|确认|测试)"}},{"field":"input_body","op":"fullmatch","value":"[^，,。；;！!？?\\r\\n]{2,22}(?:怎么|如何|是什么|有什么区别|怎样)[^，,。；;！!？?\\r\\n]{1,22}[？?]?"}]},"issue":"咨询或文字任务的核心要求是否已回答","reason":"用户提出可独立阅读的简短问题，已有可对照的完整答复段落","review_question":"引用答复中的具体结论，并核对是否满足这一轮的核心要求。"},
+    {"id":"GOOD-TEXT-FINAL","priority":335,"action":"model_review","direction":"good","scope":{"span_name":["mobile_work.llm"],"status_code":["Ok"]},"when":{"all":[{"field":"attr.llm.finish_reason","op":"equals","value":"stop"},{"any":[{"field":"input_body","op":"regex","value":"规划|可行性|怎么|如何|怎样|为什么|能做到[吗？?]|能否|可以.{0,12}吗|是什么|什么意思|有什么|有哪些|区别|给.{0,8}(?:建议|思路)|先评估|实现方案|解释"},{"field":"input_body","op":"regex","value":"^(?:请|帮我|给我|用中文).{0,8}(?:翻译|改写|润色|概括|总结|说明|介绍|列出)"}]},{"field":"attr.output.value","op":"length_at_least","value":45},{"not":{"field":"input_body","op":"regex","value":"^\\s*【已有记忆】|^(?:怎么(?:继续|改|发布|弄)|(?:然后|接下来)呢)(?:呢|呀|啊)?[？?。！! ]*$"}},{"not":{"field":"attr.output.value","op":"regex","value":"^\\s*(?:我(?:现在|接下来|这就)?(?:先|需要先|会先|将先|准备|正在|开始|马上|尝试|来确认|得先)|好的[，。！! ]*我(?:来|先|需要|去|会|将)|让我先|接下来我|稍等|现在开始|暂未|还没|尚未完成|正在处理|(?:OK[，,。 ]*)?会话已就绪|<tool_call|<parameter)|##\\s*Goal.*?##\\s*(?:Progress|Current State)|我(?:必须|仍需|还得|还要)先.{0,20}(?:修|查|核对|确认|测试)"}}]},"issue":"咨询或文字任务的核心要求是否已回答","reason":"观察到可对照的答复正文，需按用户要求复核","review_question":"引用答复中的具体结论，并核对是否满足这一轮的核心要求。"},
+    {"id":"GOOD-TEXT-WITH-TOOLS","priority":300,"action":"model_review","direction":"good","scope":{"span_name":["mobile_work.llm"],"status_code":["Ok"]},"when":{"all":[{"field":"attr.llm.finish_reason","op":"equals","value":"tool-calls"},{"field":"input_body","op":"regex","value":"规划|可行性|怎么|如何|怎样|为什么|能做到[吗？?]|能否|可以.{0,12}吗|是什么|什么意思|有什么|有哪些|区别|给.{0,8}(?:建议|思路)|先评估|实现方案|解释"},{"field":"attr.output.value","op":"length_at_least","value":100},{"not":{"field":"input_body","op":"regex","value":"^\\s*【已有记忆】|^(?:怎么(?:继续|改|发布|弄)|(?:然后|接下来)呢)(?:呢|呀|啊)?[？?。！! ]*$"}},{"not":{"field":"attr.output.value","op":"regex","value":"^\\s*(?:我(?:现在|接下来|这就)?(?:先|需要先|会先|将先|准备|正在|开始|马上|尝试|来确认|得先)|好的[，。！! ]*我(?:来|先|需要|去|会|将)|让我先|接下来我|稍等|现在开始|暂未|还没|尚未完成|正在处理|(?:OK[，,。 ]*)?会话已就绪|<tool_call|<parameter)|##\\s*Goal.*?##\\s*(?:Progress|Current State)|我(?:必须|仍需|还得|还要)先.{0,20}(?:修|查|核对|确认|测试)"}},{"field":"attr.output.value","op":"regex","value":"^\\s*(?:#{1,6}\\s*)?(?:\\*\\*)?(?:结论|直接回答|答案|简要回答|总体建议|核心建议|方案概述)(?:\\*\\*|[ \\t]){0,5}[:：\\n]|(?m:^\\s*#{1,5}\\s+(?:结论|原因|建议方案|具体方案)(?:\\s|[:：]|$))"}]},"issue":"咨询或文字任务的核心要求是否已回答","reason":"观察到可对照的答复正文，需按用户要求复核","review_question":"引用答复中的具体结论，并核对是否满足这一轮的核心要求。"}
   ],
   "after_join": [
     {"id":"CHECK-LINK","priority":900,"action":"local_review","when":{"field":"input_conflict","op":"equals","value":true},"reason":"同一链路包含不同请求或会话，不能自动合并"},
     {"id":"CHECK-BAD-ROOT","priority":850,"action":"local_review","when":{"all":[{"field":"action","op":"equals","value":"graded"},{"field":"direction","op":"equals","value":"bad"},{"not":{"field":"root_statuses","op":"subset_of","value":["Error"]}}]},"reason":"输入表和错误表的根状态有冲突"},
     {"id":"CHECK-GOOD-ROOT","priority":840,"action":"local_review","when":{"all":[{"field":"direction","op":"equals","value":"good"},{"field":"root_statuses","op":"contains","value":"Error"}]},"reason":"答复线索与根失败记录并存，当前证据不足"}
   ],
-  "llm": {"allowed_grades":{"good":["G2"],"bad":[]},"max_queue_fraction":0.25,"batch_size":5,"workers":3,"timeout_seconds":24,"max_input_chars":4000,"max_output_chars":6000}
+  "llm": {
+    "allowed_grades": {
+      "good": [
+        "G2"
+      ],
+      "bad": []
+    },
+    "max_queue_fraction": 0.25,
+    "batch_size": 5,
+    "workers": 3,
+    "timeout_seconds": 24,
+    "max_input_chars": 4000,
+    "max_output_chars": 6000
+  }
 }

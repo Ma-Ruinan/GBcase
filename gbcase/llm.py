@@ -28,7 +28,7 @@ def api_reviews(url,key,model,timeout):
                           {'role':'user','content':json.dumps({'records':records},ensure_ascii=False)}]}
         entries={'id':{'type':'string','enum':[record['id'] for record in records]},
                  'grade':{'type':'string','enum':['',*sorted({g for record in records for g in record['grades']})]},
-                 'evidence':{'type':'string'},'reason':{'type':'string'}}
+                 'evidence':{'type':'string'},'reason':{'type':'string'},'issue':{'type':'string'}}
         body['response_format']={'type':'json_schema','json_schema':{'name':'gbcase_review','strict':True,
                'schema':{'type':'object','required':['results'],'additionalProperties':False,'properties':{
                    'results':{'type':'array','items':{'type':'object','properties':entries,
@@ -117,10 +117,14 @@ def review_day(output_dir,book,rubric,invoke,daily_limit):
             grade=result.get('grade')
             evidence=result.get('evidence')
             reason=result.get('reason')
-            if isinstance(evidence,str) and 6<=len(evidence)<=100 and isinstance(reason,str) and reason.strip() and grade in packet['grades'] and (
-                    evidence in packet['input_value'] or evidence in packet['output_value']):
+            if (isinstance(evidence,str) and 6<=len(evidence.strip())<=100 and isinstance(reason,str)
+                    and reason.strip() and grade in packet['grades'] and evidence in packet['output_value']):
                 accepted+=1
                 item.update(grade=grade,action='graded',evidence=evidence,reason=reason,decision_source='字段初筛 + LLM复核')
+                item['evidence_redacted'] = evidence not in item.get('attr.output.value', '')
+                issue = result.get('issue')
+                if isinstance(issue, str) and issue.strip():
+                    item['issue'] = issue.strip()[:160]
                 write_line(final,item)
             else:
                 item['review_note']=reason if isinstance(reason,str) else '未取得可校验等级'

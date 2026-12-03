@@ -11,7 +11,17 @@ from .statistics import DailyStatistics, ERROR_FIELDS, INPUT_FIELDS
 
 
 csv.field_size_limit(2**31-1)
-OUTPUT_FIELDS = ('attr.output.value','status_message','res.app.version','res.os.type')
+OUTPUT_FIELDS = (
+    'parent_span_id', 'span_name', 'status_code', 'trace_root_span_name', 'attr.input.x_msg_id',
+    'attr.llm.finish_reason', 'attr.output.value', 'status_message', 'service_stats_json',
+    'duration_ms', 'trace_duration_ms', 'res.app.version', 'res.os.type',
+)
+
+
+def explain_rule(rule):
+    return {'rule_id': rule.id, 'action': rule.action, 'direction': rule.direction,
+            'grade': rule.grade, 'reason': rule.reason, 'issue': rule.issue,
+            'review_question': rule.review_question}
 
 
 def csv_rows(path, required, optional=()):
@@ -60,8 +70,7 @@ def keep_candidate(db,row,rule,day,number,guard_fields):
     item={'batch_date':day,'source_record':number,'source_file':'input_values1.csv',
           'trace_id':row['trace_id'],'session_id':row['session_id'],'span_id':row['span_id'],
           'start_time':row['start_time'],'input_value':row['input_value'],
-          'rule_id':rule.id,'priority':rule.priority,'action':rule.action,
-          'direction':rule.direction,'grade':rule.grade,'reason':rule.reason,
+          'priority':rule.priority, **explain_rule(rule),
           **{key:row[key] for key in OUTPUT_FIELDS if key in row}}
     # Carry optional rule fields through enrichment without re-reading the input.
     item['_condition_values']={key:row[key] for key in guard_fields if key in row and key!='input_value'}
@@ -69,6 +78,27 @@ def keep_candidate(db,row,rule,day,number,guard_fields):
         weight=excluded.weight,stamp=excluded.stamp,record=excluded.record,payload=excluded.payload
         WHERE (excluded.weight,excluded.stamp,excluded.record)>(candidate.weight,candidate.stamp,candidate.record)''',
         (row['trace_id'],rule.priority,row['start_time'],number,json.dumps(item,ensure_ascii=False)))
+
+
+def collect_error_evidence(error, number, trace, seen, samples):
+    span_id = error.get('span_id', '').strip()
+    if not span_id or span_id in seen[trace]:
+        return
+    seen[trace].add(span_id)
+    entries = samples[trace]
+    step = error.get('span_name', '')
+    root = error.get('root_span_name', '')
+    is_root = bool(root) and step == root and error.get('parent_span_id') == ''
+    if len(entries) == 3 and not is_root:
+        return
+    detail = {key: error.get(key, '') for key in ('span_id', 'span_name', 'parent_span_id',
+              'service_name', 'root_span_name', 'root_status', 'attr.error.type', 'start_time', 'duration_ms')}
+    detail.update(source_record=number, status_message=error.get('status_message', '')[:600])
+    if is_root:
+        entries.insert(0, detail)
+        del entries[3:]
+    else:
+        entries.append(detail)
 
 
 def run_day(input_dir, output_dir, day, book):
@@ -103,12 +133,17 @@ def run_day(input_dir, output_dir, day, book):
 
         selected={row[0] for row in db.execute('SELECT trace FROM candidate')}
         statuses=defaultdict(set)
-        for _,error in csv_rows(input_dir/'error_spans.csv', {'trace_id','root_status'}, ERROR_FIELDS):
+        seen_errors = defaultdict(set)
+        error_samples = defaultdict(list)
+        for number,error in csv_rows(input_dir/'error_spans.csv', {'trace_id','root_status'},
+                                     ERROR_FIELDS | {'service_name', 'duration_ms'}):
             counts['error_rows']+=1
             statistics.observe_error(error)
             trace=error['trace_id']
             if trace in selected or (trace!=trace.strip() and trace.strip() in selected):
-                statuses[trace.strip()].add(error['root_status'].strip())
+                trace = trace.strip()
+                statuses[trace].add(error['root_status'].strip())
+                collect_error_evidence(error, number, trace, seen_errors, error_samples)
 
         with (output_dir/'cases.jsonl').open('w',encoding='utf-8',newline='\n') as cases, \
              (output_dir/'llm_queue.jsonl').open('w',encoding='utf-8',newline='\n') as llm, \
@@ -124,12 +159,13 @@ def run_day(input_dir, output_dir, day, book):
                 guard=book.match(values,book.guards)
                 if guard:
                     hits[guard.id]+=1
-                    item.update(prior_rule_id=item['rule_id'],rule_id=guard.id,action=guard.action,
-                                grade=guard.grade,direction=guard.direction,reason=guard.reason)
+                    item.update(prior_rule_id=item['rule_id'], **explain_rule(guard))
                 counts[item['action']]+=1
                 if item['action']=='drop':
                     continue
-                item.update(rule_version=book.version,root_statuses=root_statuses,decision_source='字段规则')
+                item.update(rule_version=book.version,root_statuses=root_statuses,decision_source='字段规则',
+                            related_error_count=len(seen_errors.get(trace, ())),
+                            related_errors=error_samples.get(trace, []))
                 write_line(files[item['action']],item)
                 if item['grade']:
                     counts[item['grade']]+=1
