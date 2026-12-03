@@ -23,6 +23,13 @@ def date_list(parser,days):
             parser.error(f'无效日期：{day}')
 
 
+def input_directory(root, day):
+    source = root / day
+    if not (source / 'input_values1.csv').exists() and (source / day).is_dir():
+        return source / day
+    return source
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(prog='python -m gbcase',description='MobileWork 日批案例筛选')
     parser.add_argument('--rules',type=Path,default=DEFAULT_RULES)
@@ -38,6 +45,13 @@ def main(argv=None):
     export=actions.add_parser('export',help='从已完成的结果目录生成 Excel')
     export.add_argument('--out',type=Path,required=True)
     export.add_argument('--dates',nargs='+',required=True)
+    trial=actions.add_parser('trial',help='离线演练故障类型和影响程度的新口径')
+    trial.add_argument('--data-root',type=Path,required=True)
+    trial.add_argument('--out',type=Path,required=True)
+    trial.add_argument('--dates',nargs='+',required=True)
+    trial.add_argument('--baseline',type=Path,help='可选的旧版运行结果目录')
+    trial.add_argument('--reviews',type=Path,help='可选的本地已复核 G1 JSONL 文件')
+    trial.add_argument('--xlsx',action='store_true',help='生成演练汇总和样例工作簿（需要 openpyxl）')
     args=parser.parse_args(argv)
     try:
         book=RuleBook(args.rules)
@@ -48,6 +62,30 @@ def main(argv=None):
         if args.command=='export':
             from .excel import export_xlsx
             print(export_xlsx(args.out,args.dates,book))
+            return
+        if args.command=='trial':
+            from .trial import load_reviews, run_trial
+
+            reviews = load_reviews(args.reviews)
+            if reviews.keys() - set(args.dates):
+                raise ValueError('复核文件包含未指定的批次')
+            args.out.mkdir(parents=True, exist_ok=True)
+            if any((args.out/day).exists() for day in args.dates):
+                raise ValueError('目标日期结果目录已存在，请用新的 --out 复跑，保留已有结果')
+            results = []
+            for day in args.dates:
+                with TemporaryDirectory(dir=args.out, prefix='.trial-') as temporary:
+                    staging = Path(temporary)/day
+                    result = run_trial(input_directory(args.data_root, day), staging, day, book,
+                                       reviews[day], args.baseline)
+                    staging.rename(args.out/day)
+                results.append(result)
+                print(json.dumps({key: value for key, value in result.items() if key != 'samples'},
+                                 ensure_ascii=False), flush=True)
+            if args.xlsx:
+                from .trial_excel import export_trial_xlsx
+
+                print(export_trial_xlsx(args.out, results))
             return
         if args.llm_limit<0:
             parser.error('--llm-limit 不能小于 0')
@@ -63,9 +101,7 @@ def main(argv=None):
             start=time.perf_counter()
             with TemporaryDirectory(dir=args.out,prefix='.work-') as work:
                 staging=Path(work)/day
-                source = args.data_root / day
-                if not (source / 'input_values1.csv').exists() and (source / day).is_dir():
-                    source = source / day
+                source = input_directory(args.data_root, day)
                 summary=run_day(source,staging,day,book)
                 summary['field_seconds']=round(time.perf_counter()-start,3)
                 if invoke:
