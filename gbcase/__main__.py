@@ -57,6 +57,8 @@ def main(argv=None):
         book=RuleBook(args.rules)
         if args.command=='validate':
             print(f'规则版本 {book.version}；初筛规则 {len(book.rules)} 条，关联规则 {len(book.guards)} 条')
+            if book.observation:
+                print(f'观察规则 {book.observation.version}；启用 {len(book.observation.rules)} 条')
             return
         date_list(parser,args.dates)
         if args.command=='export':
@@ -72,20 +74,17 @@ def main(argv=None):
             args.out.mkdir(parents=True, exist_ok=True)
             if any((args.out/day).exists() for day in args.dates):
                 raise ValueError('目标日期结果目录已存在，请用新的 --out 复跑，保留已有结果')
-            results = []
             for day in args.dates:
                 with TemporaryDirectory(dir=args.out, prefix='.trial-') as temporary:
                     staging = Path(temporary)/day
                     result = run_trial(input_directory(args.data_root, day), staging, day, book,
                                        reviews[day], args.baseline)
                     staging.rename(args.out/day)
-                results.append(result)
-                print(json.dumps({key: value for key, value in result.items() if key != 'samples'},
-                                 ensure_ascii=False), flush=True)
+                print(json.dumps(result, ensure_ascii=False), flush=True)
             if args.xlsx:
-                from .trial_excel import export_trial_xlsx
+                from .excel import export_xlsx
 
-                print(export_trial_xlsx(args.out, results))
+                print(export_xlsx(args.out,args.dates,book))
             return
         if args.llm_limit<0:
             parser.error('--llm-limit 不能小于 0')

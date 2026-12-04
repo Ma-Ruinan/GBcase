@@ -62,6 +62,7 @@ def export_xlsx(directory,dates,book):
 
     tally=Counter()
     order=Counter()
+    grades=Counter()
     for sheet in sheets.values():
         headers(sheet,CASE_COLUMNS,CASE_WIDTHS,freeze='C2')
     summaries=[]
@@ -69,6 +70,8 @@ def export_xlsx(directory,dates,book):
     stats_rows = 1
     for day in dates:
         summaries.append(json.loads((directory/day/'summary.json').read_text(encoding='utf-8')))
+        if summaries[-1].get('observation'):
+            grades.update(summaries[-1]['total'])
         stats_file = directory / day / 'daily_stats.json'
         if stats_file.exists():
             daily_stats = json.loads(stats_file.read_text(encoding='utf-8'))
@@ -120,14 +123,29 @@ def export_xlsx(directory,dates,book):
         sheet.auto_filter.ref = f'A1:{get_column_letter(len(CASE_COLUMNS))}{order[direction] + 1}'
     statistics.auto_filter.ref = f'A1:F{stats_rows}'
     headers(intro,['项目','说明'],[25,108])
-    blocks=[('最终案例',f"Good {order['good']} 条，Bad {order['bad']} 条。"),
+    observations = [summary for summary in summaries if summary.get('observation')]
+    if observations and (len(observations) != len(summaries)
+                         or any(summary['grades'] != observations[0]['grades'] for summary in observations)):
+        raise ValueError('请分开导出采用不同等级说明的批次')
+    blocks=[('入表案例' if observations else '最终案例',f"Good {order['good']} 条，Bad {order['bad']} 条。"),
             ('模型实际复核',f"发送 {sum(d['llm'].get('sent',0) for d in summaries)} 条，定级 {sum(d['llm'].get('graded',0) for d in summaries)} 条。"),
             ('复核数据','案例按 trace_id 汇总。错误表定位最多列出三个报错步骤，输入表定位指向提示词和答复原文。')]
     for summary in summaries:
+        if summary.get('observation'):
+            counts = summary['total']
+            dates_seen = '、'.join(sorted(summary['by_day']))
+            blocks.append((summary['date'], f"输入表 {counts['输入记录']:,} 条记录，按链路判定。"
+                           f"案例来源记录开始日为 {dates_seen}。每日统计列出各去向的数量。"))
+            continue
         counts=summary['counts']
         blocks.append((summary['date'],f"检查 {counts.get('input_rows',0)} 条输入，字段规则定级 {counts.get('graded',0)} 条，字段待核查 {counts.get('local_review',0)} 条，进入 LLM 候选队列 {counts.get('model_review',0)} 条。"))
-    blocks.extend((grade,f'{tally[grade]} 条。{description.rstrip("。")}。')
-                  for levels in book.grades.values() for grade,description in levels.items())
+    if observations:
+        blocks.append(('样例选择', '按日期、等级、规则和可见特征分组，每组取一条。Good 等级反映日志中可见的运行情况。'))
+        blocks.extend((grade, f'整批判为 {grades[grade]:,} 条，入表 {tally[grade]:,} 条。{description}')
+                      for levels in observations[0]['grades'].values() for grade, description in levels.items())
+    else:
+        blocks.extend((grade,f'{tally[grade]} 条。{description.rstrip("。")}。')
+                      for levels in book.grades.values() for grade,description in levels.items())
     for label,text in blocks:
         intro.append([cell(intro,label),cell(intro,text)])
     file=directory/'MobileWork案例.xlsx'

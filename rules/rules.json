@@ -42,6 +42,40 @@
     {"id":"CHECK-BAD-ROOT","priority":850,"action":"local_review","when":{"all":[{"field":"action","op":"equals","value":"graded"},{"field":"direction","op":"equals","value":"bad"},{"not":{"field":"root_statuses","op":"subset_of","value":["Error"]}}]},"reason":"输入表和错误表的根状态有冲突"},
     {"id":"CHECK-GOOD-ROOT","priority":840,"action":"local_review","when":{"all":[{"field":"direction","op":"equals","value":"good"},{"field":"root_statuses","op":"contains","value":"Error"}]},"reason":"答复线索与根失败记录并存，当前证据不足"}
   ],
+  "observation": {
+    "version": "0.5.0-trial",
+    "grades": {
+      "good": {
+        "G1": "根会话正常结束，同时有可见的正常模型收尾和工具成功或较长答复。也可记录有正文引用的本地复核结果。",
+        "G2": "根会话正常结束，并且能看到模型收尾或多步骤记录。也包括有中间报错的情况。"
+      },
+      "bad": {
+        "B1": "已确认造成严重后果，当前没有可自动命中的规则。",
+        "B2": "模型上游服务或网关故障，整轮终止。",
+        "B3": "上下文超限，整轮终止，日志没有预检标记。",
+        "B4": "工具结果关联失败，或会话、消息写入失败，整轮终止。",
+        "B5": "指定的模型无法解析，整轮终止。"
+      }
+    },
+    "rules": [
+      {"id":"OBS-DROP-INPUT","grade":"未入选","issue":"缺少可独立阅读的输入","reason":"输入为空，或只是继续、重试等操作信号。","when":{"field":"base_action","op":"equals","value":"drop"}},
+      {"id":"OBS-CONFLICT","grade":"待核查","issue":"链路关联信息冲突","reason":"同一链路的根状态、会话或消息编号出现矛盾。","when":{"any":[{"field":"root_conflict","op":"equals","value":true},{"field":"input_conflict","op":"equals","value":true}]}},
+      {"id":"OBS-LIMIT","grade":"限制事件","issue":"模型上下文预检拦截","reason":"根会话终止，报错明确写有调用前的上下文长度检查。","when":{"all":[{"field":"base_rule","op":"equals","value":"BAD-CONTEXT"},{"field":"status_message","op":"regex","value":"\\bpreflight\\b"}]}},
+      {"id":"OBS-B2","grade":"B2","issue":"模型上游服务或网关故障","reason":"根会话以 Error 结束，报错明确指向模型上游服务或网关。","when":{"field":"base_rule","op":"equals","value":"BAD-MODEL-UPSTREAM"}},
+      {"id":"OBS-B3","grade":"B3","issue":"上下文超限","reason":"根会话因上下文超限而终止，报错未标出调用前的预检。","when":{"field":"base_rule","op":"equals","value":"BAD-CONTEXT"}},
+      {"id":"OBS-B4-TOOL","grade":"B4","issue":"工具结果找不到所属助手消息","reason":"根会话终止，日志指向工具结果与助手消息的关联失败。","when":{"field":"base_rule","op":"equals","value":"BAD-TOOL-SETTLEMENT"}},
+      {"id":"OBS-B4-STORAGE","grade":"B4","issue":"会话或消息写入失败","reason":"根会话终止，日志指向会话或消息记录写入失败。","when":{"field":"base_rule","op":"equals","value":"BAD-STORAGE"}},
+      {"id":"OBS-B5","grade":"B5","issue":"指定模型无法解析","reason":"根会话终止，日志明确提示找不到指定模型。","when":{"field":"base_rule","op":"equals","value":"BAD-MODEL"}},
+      {"id":"OBS-ROOT-ERROR","grade":"待核查","issue":"根会话失败，原因待确认","reason":"根会话记录 Error，现有日志尚未匹配到可自动定级的原因。","when":{"field":"root_status","op":"equals","value":"Error"}},
+      {"id":"OBS-REVIEWED","grade":"G1","issue":"已有答复经过本地复核","reason":"使用复核记录和可在答复中定位的引用。","use_review":true,"when":{"field":"reviewed","op":"equals","value":true}},
+      {"id":"OBS-THIN-INPUT","grade":"未入选","issue":"输入过短或依赖前文","reason":"输入过短，或开头表明需要前轮内容才能读懂。","when":{"any":[{"not":{"field":"input_body","op":"length_at_least","value":10}},{"field":"input_body","op":"regex","value":"^(?:【已有记忆】|(?:按上面|按之前|按刚才|照上面|照之前|照刚才|刚才那个|不行|还不行|如上)(?:[\\s，,。！？!?]|$))"},{"field":"input_body","op":"fullmatch","value":"(?:please[ \\t]+)?load[ \\t]+\\[skill[ \\t]+[^\\]]+\\][ \\t]*(?:and follow its instructions\\.?)?[\\s。！？!?]*"}]}},
+      {"id":"OBS-G1","grade":"G1","issue":"有较完整的正常运行记录","reason":"根会话正常结束，错误表未见同链路报错，可见模型步骤正常收尾或交给工具，并有工具成功记录或至少 100 字符的答复。","when":{"all":[{"field":"root_status","op":"equals","value":"Ok"},{"field":"error_rows","op":"equals","value":0},{"not":{"field":"summary_errors","op":"at_least","value":1}},{"field":"model_stops","op":"at_least","value":1},{"field":"model_not_ok","op":"equals","value":0},{"field":"tool_not_ok","op":"equals","value":0},{"any":[{"field":"tool_steps","op":"at_least","value":1},{"field":"reply_length","op":"at_least","value":100}]}]}},
+      {"id":"OBS-G2-WITH-ERROR","grade":"G2","issue":"根会话正常结束，有中间报错","reason":"根会话为 Ok，并能看到多步骤记录或模型正常收尾。错误表或服务汇总显示中间有报错。","when":{"all":[{"field":"root_status","op":"equals","value":"Ok"},{"any":[{"field":"engine_steps","op":"at_least","value":2},{"field":"model_stops","op":"at_least","value":1}]},{"any":[{"field":"error_rows","op":"at_least","value":1},{"field":"summary_errors","op":"at_least","value":1},{"field":"model_not_ok","op":"at_least","value":1},{"field":"tool_not_ok","op":"at_least","value":1}]}]}},
+      {"id":"OBS-G2-STOP","grade":"G2","issue":"根会话和模型均有正常结束记录","reason":"根会话为 Ok，至少有一条模型步骤正常收尾。","when":{"all":[{"field":"root_status","op":"equals","value":"Ok"},{"field":"model_stops","op":"at_least","value":1}]}},
+      {"id":"OBS-G2-STEPS","grade":"G2","issue":"根会话正常结束，有多步骤记录","reason":"根会话为 Ok，MobileWork 汇总记录了至少两个步骤。","when":{"all":[{"field":"root_status","op":"equals","value":"Ok"},{"field":"engine_steps","op":"at_least","value":2}]}},
+      {"id":"OBS-CHECK","grade":"待核查","issue":"还缺少可定级的证据","reason":"记录有会话或答复线索，暂未达到自动定级条件。","when":{"any":[{"field":"root_status","op":"equals","value":"Ok"},{"field":"base_action","op":"in","value":["local_review","model_review"]},{"field":"model_stops","op":"at_least","value":1}]}}
+    ]
+  },
   "llm": {
     "allowed_grades": {
       "good": [

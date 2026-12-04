@@ -72,6 +72,42 @@ def names_in(spec):
     return set().union(*(names_in(item) for item in spec.get('all',spec.get('any',[]))))
 
 
+class ObservationRules:
+    """Ordered rules evaluated against facts from both exports."""
+
+    facts = {
+        'base_action', 'base_rule', 'input_body', 'input_conflict', 'root_status',
+        'root_conflict', 'status_message', 'error_rows', 'engine_steps',
+        'summary_errors', 'model_steps', 'model_not_ok', 'model_stops',
+        'tool_steps', 'tool_not_ok', 'reply_length', 'reviewed',
+    }
+    other_routes = {'限制事件', '待核查', '未入选'}
+
+    def __init__(self, spec):
+        self.version = spec['version']
+        self.grades = spec['grades']
+        self.directions = {grade: direction for direction, levels in self.grades.items() for grade in levels}
+        if set(self.grades) != DIRECTIONS or len(self.directions) != sum(map(len, self.grades.values())):
+            raise ValueError('演练等级须分别定义 Good 和 Bad，且不能重名')
+        self.rules = []
+        ids = set()
+        for item in spec['rules']:
+            identifier = item['id']
+            if identifier in ids or item['grade'] not in self.directions.keys() | self.other_routes:
+                raise ValueError(f'演练规则编号重复或去向无效：{identifier}')
+            ids.add(identifier)
+            unknown = names_in(item['when']) - self.facts
+            if unknown:
+                raise ValueError(f'{identifier} 使用了未定义的观测字段：{sorted(unknown)}')
+            test = condition(item['when'])
+            if item.get('enabled', True):
+                self.rules.append((test, item))
+        self.fallback = {'id': '', 'grade': '未入选', 'reason': '未命中判定条件', 'issue': ''}
+
+    def match(self, row):
+        return next((item for test, item in self.rules if test(row)), self.fallback)
+
+
 @dataclass(frozen=True)
 class Rule:
     id: str
@@ -92,6 +128,7 @@ class RuleBook:
 
     def __init__(self, filename):
         raw=json.loads(filename.read_text(encoding='utf-8'))
+        self.observation = ObservationRules(raw['observation']) if 'observation' in raw else None
         self.version=raw['version']
         self.grades=raw['grades']
         if set(self.grades)!=DIRECTIONS or any(not isinstance(levels,dict) or not levels
