@@ -1047,6 +1047,7 @@
     "max_output_chars": 6000
   },
   "judge": {
+    "enabled": true,
     "base_url": "http://8.130.156.14:8000/jt/v1",
     "api_key": "agent7654321",
     "model": "jt236b",

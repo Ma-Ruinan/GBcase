@@ -186,6 +186,19 @@ class Judge:
                     stream.write(json.dumps({'key': key, 'kind': kind, 'reason': reason}, ensure_ascii=False) + '\n')
 
 
+def switch(mode, config):
+    """Decide whether to call the model this run.
+
+    `on` forces it on, `off` forces it off, `auto` follows `judge.enabled` in
+    rules.json so a config file alone can turn the check off without extra flags.
+    """
+    if mode == 'off':
+        return False
+    if mode == 'on':
+        return True
+    return bool(config) and config.get('enabled', True) is not False
+
+
 def from_config(config, cache_path=None):
     """Model settings come from rules.json, overridable by MW_JUDGE_* variables."""
     merged = dict(config or {})
@@ -194,5 +207,6 @@ def from_config(config, cache_path=None):
         if os.getenv(name):
             merged[field] = os.environ[name]
     if not all(merged.get(field) for field in ('base_url', 'api_key', 'model')):
-        raise ValueError('模型判定须在 rules.json 的 judge 段配置 base_url、api_key、model')
+        raise ValueError('模型判定缺少 base_url、api_key、model：'
+                         '请配置 rules.json 的 judge 段或 MW_JUDGE_* 环境变量；不判定请加 --judge off')
     return Judge(merged, cache_path)

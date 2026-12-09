@@ -156,6 +156,8 @@ class RuleBook:
                                 ('max_body_chars',0),('attempts',1)):
                 if field in self.judge and (type(self.judge[field]) is not int or self.judge[field]<floor):
                     raise ValueError(f'judge.{field} 须为不小于 {floor} 的整数')
+            if 'enabled' in self.judge and type(self.judge['enabled']) is not bool:
+                raise ValueError('judge.enabled 须为 true 或 false')
         self.required_input={'trace_id','session_id','span_id','span_name','status_code','start_time','input_value','attr.input.x_msg_id'}
         self.guard_fields={'span_name','status_code'}
         kinds={}

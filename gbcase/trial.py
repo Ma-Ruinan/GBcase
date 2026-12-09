@@ -357,7 +357,7 @@ def add_observation_stats(report, summary, directions):
 
 
 def run_trial(source, output, day, book, reviews, baseline=None, all_cases=False, judge=None, judge_limit=0,
-              input_file=None, error_file=None, progress=None):
+              input_file=None, error_file=None, progress=None, judge_mode='auto'):
     started = time.perf_counter()
     profile = book.observation
     if profile is None:
@@ -413,7 +413,7 @@ def run_trial(source, output, day, book, reviews, baseline=None, all_cases=False
     # short to carry a task on its own, is referred to the model — asking it about every row is
     # both unnecessary and far slower than the rule pass.
     origins = origin_map(ordered, traces)
-    verdicts, judge_info = {}, {'enabled': judge is not None, 'candidates': 0}
+    verdicts, judge_info = {}, {'enabled': judge is not None, 'mode': judge_mode, 'candidates': 0}
     referable = set()
     if judge is not None:
         asked, pending = set(), []

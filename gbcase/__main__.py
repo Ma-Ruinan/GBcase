@@ -52,9 +52,11 @@ def main(argv=None):
     trial.add_argument('--baseline',type=Path,help='可选的旧版运行结果目录')
     trial.add_argument('--reviews',type=Path,help='可选的本地已复核 G1 JSONL 文件')
     trial.add_argument('--all-cases',action='store_true',help='输出全部定级案例，不按分组取样')
-    trial.add_argument('--no-judge',action='store_true',help='不调用模型判断提示词本身是否是一个完整问题')
+    trial.add_argument('--judge','--llm',dest='judge',choices=('auto','on','off'),default='auto',
+                       help='模型判定开关：auto 跟随 rules.json 的 judge.enabled，on 强制开启，off 强制关闭')
     trial.add_argument('--judge-limit',type=int,default=0,help='最多判定多少条候选提示词，0 表示全部')
     trial.add_argument('--judge-cache',type=Path,help='判定缓存文件，默认放在输出目录的同级')
+    trial.add_argument('--no-judge',action='store_true',help='等同 --judge off，保留旧写法')
     trial.add_argument('--xlsx',action='store_true',help='生成演练汇总和案例工作簿（需要 openpyxl）')
     args=parser.parse_args(argv)
     try:
@@ -81,16 +83,25 @@ def main(argv=None):
             if any((args.out/day).exists() for day in args.dates):
                 raise ValueError('目标日期结果目录已存在，请用新的 --out 复跑，保留已有结果')
             judge=None
-            if not args.no_judge and book.judge:
-                from .judge import from_config
+            mode=args.judge
+            if args.no_judge:
+                if mode=='on':
+                    parser.error('--no-judge 与 --judge on 冲突，只保留一个')
+                mode='off'
+            from .judge import from_config, switch
 
+            if switch(mode, book.judge):
                 judge=from_config(book.judge, args.judge_cache or args.out.parent/'.judge-cache.jsonl')
-                print(f'提示词判定模型：{judge.model} @ {judge.url}',flush=True)
+                print(f'提示词判定模型：{judge.model} @ {judge.url}（--judge {mode}）',flush=True)
+            else:
+                why='命令行 --judge off' if mode=='off' else 'rules.json 的 judge.enabled 为 false 或没有 judge 段'
+                print(f'提示词判定：已关闭（{why}）',flush=True)
             for day in args.dates:
                 with TemporaryDirectory(dir=args.out, prefix='.trial-') as temporary:
                     staging = Path(temporary)/day
                     result = run_trial(input_directory(args.data_root, day), staging, day, book,
-                                       reviews[day], args.baseline, args.all_cases, judge, args.judge_limit)
+                                       reviews[day], args.baseline, args.all_cases, judge, args.judge_limit,
+                                       judge_mode=mode)
                     staging.rename(args.out/day)
                 print(json.dumps(result, ensure_ascii=False), flush=True)
             if args.xlsx:

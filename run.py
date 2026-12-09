@@ -91,9 +91,11 @@ def build_parser():
     parser.add_argument('--out', type=Path, help='输出目录，默认 output/<输入文件名>_<时间戳>')
     parser.add_argument('--rules', type=Path, default=DEFAULT_RULES, help='规则库，默认 rules/rules.json')
     parser.add_argument('--day', help='批次日期 YYYYMMDD，默认从输入表推断')
+    parser.add_argument('--judge', '--llm', dest='judge', choices=('auto', 'on', 'off'), default='auto',
+                        help='模型判定开关：auto 跟随 rules.json 的 judge.enabled，on 强制开启，off 强制关闭')
     parser.add_argument('--judge-cache', type=Path, help='判定缓存，默认放在输出目录旁')
     parser.add_argument('--judge-limit', type=int, default=0, help='最多判定多少条候选，0 表示全部')
-    parser.add_argument('--no-judge', action='store_true', help='不调用模型判断提示词是否完整')
+    parser.add_argument('--no-judge', action='store_true', help='等同 --judge off，保留旧写法')
     parser.add_argument('--sample', action='store_true', help='按可见特征分组取样，默认输出全部案例')
     parser.add_argument('--no-xlsx', action='store_true', help='只写 CSV 和 JSON，不生成 Excel')
     return parser
@@ -135,15 +137,23 @@ def run(args):
         print(f'批次 {day}；输入表 {args.input_file.name}；错误表 {args.error_file.name}', flush=True)
 
         judge = None
-        if not args.no_judge and book.judge:
-            from gbcase.judge import from_config
+        mode = args.judge
+        if args.no_judge:
+            if mode == 'on':
+                raise RunError('--no-judge 与 --judge on 冲突，只保留一个')
+            mode = 'off'
+        from gbcase.judge import from_config, switch
 
+        if switch(mode, book.judge):
             judge = from_config(book.judge, args.judge_cache or out.parent / '.judge-cache.jsonl')
-            print(f'提示词判定模型：{judge.model} @ {judge.url}', flush=True)
+            print(f'提示词判定模型：{judge.model} @ {judge.url}（--judge {mode}）', flush=True)
+        else:
+            why = '命令行 --judge off' if mode == 'off' else 'rules.json 的 judge.enabled 为 false 或没有 judge 段'
+            print(f'提示词判定：已关闭（{why}）', flush=True)
 
         staging = workdir / day
         result = run_trial(None, staging, day, book, {}, None, not args.sample, judge, args.judge_limit,
-                           input_file=input_path, error_file=error_path, progress=Tick())
+                           input_file=input_path, error_file=error_path, progress=Tick(), judge_mode=mode)
         target = out / day
         if target.exists():
             raise RunError(f'结果目录已存在：{target}')
@@ -180,4 +190,6 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
+    # 退出码要能被 cmd、CI 读到；被当成模块 import 时这段不执行，不会杀掉宿主进程。
     EXIT_CODE = main()
+    raise SystemExit(EXIT_CODE)
