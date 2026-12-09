@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="800" height="672" viewBox="0 0 800 672">
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="700" viewBox="0 0 800 700">
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
       <path d="M0,0 L10,4 L0,8 z" fill="#868e96"/>
@@ -14,7 +14,7 @@
     </style>
   </defs>
 
-  <rect width="800" height="672" fill="#ffffff"/>
+  <rect width="800" height="700" fill="#ffffff"/>
 
   <rect class="node" x="300" y="40" width="200" height="54" fill="#f8f9fa" stroke="#ced4da"/>
   <text class="main" x="400" y="67" text-anchor="middle" dominant-baseline="middle">输入表 + 错误表</text>
@@ -33,38 +33,39 @@
   <path class="line" d="M300,229 L120,229 L120,296"/>
   <path class="line" d="M400,262 L400,296"/>
 
-  <rect class="node" x="40" y="300" width="160" height="84" fill="#ffffff" stroke="#dee2e6" stroke-dasharray="4 3"/>
-  <text class="body" x="120" y="332" text-anchor="middle" dominant-baseline="middle" fill="#868e96">未入选</text>
-  <text class="sub" x="120" y="356" text-anchor="middle" dominant-baseline="middle">不构成独立任务</text>
+  <rect class="node" x="40" y="300" width="160" height="96" fill="#ffffff" stroke="#dee2e6" stroke-dasharray="4 3"/>
+  <text class="body" x="120" y="335" text-anchor="middle" dominant-baseline="middle" fill="#868e96">未入选</text>
+  <text class="sub" x="120" y="359" text-anchor="middle" dominant-baseline="middle">不构成独立任务</text>
 
-  <rect class="node" x="300" y="300" width="200" height="84" fill="#f3ecfe" stroke="#b39ae8"/>
-  <text class="body" x="400" y="322" text-anchor="middle" dominant-baseline="middle">模型判断提示词</text>
-  <text class="sub" x="400" y="346" text-anchor="middle" dominant-baseline="middle">第一遍预判会入表的</text>
-  <text class="sub" x="400" y="366" text-anchor="middle" dominant-baseline="middle">≤30 字，或续接开头</text>
+  <rect class="node" x="300" y="300" width="200" height="96" fill="#f3ecfe" stroke="#b39ae8"/>
+  <text class="body" x="400" y="318" text-anchor="middle" dominant-baseline="middle">模型判断提示词</text>
+  <text class="sub" x="400" y="340" text-anchor="middle" dominant-baseline="middle">送判：≤30 字或续接开头</text>
+  <text class="sub" x="400" y="362" text-anchor="middle" dominant-baseline="middle">判：是不是一个问题</text>
+  <text class="sub" x="400" y="382" text-anchor="middle" dominant-baseline="middle">判：要不要承接上文</text>
 
-  <path class="line" d="M400,384 L400,408"/>
-  <text class="tip" x="408" y="400">结论回填</text>
+  <path class="line" d="M400,396 L400,420"/>
+  <text class="tip" x="408" y="412">完整，或接得上上文</text>
 
-  <rect class="node" x="290" y="412" width="220" height="72" fill="#e7f0fe" stroke="#7aa7e8"/>
-  <text class="main" x="400" y="438" text-anchor="middle" dominant-baseline="middle">字段规则定级（第二遍）</text>
-  <text class="sub" x="400" y="460" text-anchor="middle" dominant-baseline="middle">带上判定结论，出最终等级</text>
+  <rect class="node" x="290" y="424" width="220" height="72" fill="#e7f0fe" stroke="#7aa7e8"/>
+  <text class="main" x="400" y="450" text-anchor="middle" dominant-baseline="middle">字段规则定级（第二遍）</text>
+  <text class="sub" x="400" y="472" text-anchor="middle" dominant-baseline="middle">按判定结论剔除或定级</text>
 
-  <path class="line" d="M290,432 L120,432 L120,388"/>
-  <text class="tip" x="205" y="424" text-anchor="middle">第二遍剔除</text>
+  <path class="line" d="M290,444 L120,444 L120,400"/>
+  <text class="tip" x="205" y="436" text-anchor="middle">不是问题，或接不上上文</text>
 
-  <path class="line" d="M510,432 L596,432"/>
+  <path class="line" d="M510,444 L596,444"/>
 
-  <rect class="node" x="600" y="412" width="160" height="72" fill="#ffffff" stroke="#dee2e6" stroke-dasharray="4 3"/>
-  <text class="body" x="680" y="441" text-anchor="middle" dominant-baseline="middle" fill="#868e96">待核查</text>
-  <text class="sub" x="680" y="463" text-anchor="middle" dominant-baseline="middle">证据缺失或冲突</text>
+  <rect class="node" x="600" y="424" width="160" height="72" fill="#ffffff" stroke="#dee2e6" stroke-dasharray="4 3"/>
+  <text class="body" x="680" y="453" text-anchor="middle" dominant-baseline="middle" fill="#868e96">待核查</text>
+  <text class="sub" x="680" y="475" text-anchor="middle" dominant-baseline="middle">证据缺失或冲突</text>
 
-  <path class="line" d="M400,484 L400,504"/>
+  <path class="line" d="M400,496 L400,516"/>
 
-  <rect class="node" x="290" y="508" width="220" height="56" fill="#e8f6ee" stroke="#6cbf8e"/>
-  <text class="body" x="400" y="536" text-anchor="middle" dominant-baseline="middle">Good Case 和 Bad Case</text>
+  <rect class="node" x="290" y="520" width="220" height="56" fill="#e8f6ee" stroke="#6cbf8e"/>
+  <text class="body" x="400" y="548" text-anchor="middle" dominant-baseline="middle">Good Case 和 Bad Case</text>
 
-  <path class="line" d="M400,564 L400,584"/>
+  <path class="line" d="M400,576 L400,596"/>
 
-  <rect class="node" x="280" y="588" width="240" height="52" fill="#f8f9fa" stroke="#ced4da"/>
-  <text class="body" x="400" y="614" text-anchor="middle" dominant-baseline="middle">四页 Excel 与 jsonl</text>
+  <rect class="node" x="280" y="600" width="240" height="52" fill="#f8f9fa" stroke="#ced4da"/>
+  <text class="body" x="400" y="626" text-anchor="middle" dominant-baseline="middle">四页 Excel 与 jsonl</text>
 </svg>
