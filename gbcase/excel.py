@@ -12,9 +12,13 @@ CASE_COLUMNS = [
     'trace_id', 'session_id', '消息 ID', 'span_id', 'parent_span_id', '本步骤名', '本步骤状态',
     '根步骤名', '错误表根状态', '模型结束原因', '记录开始时间', '步骤耗时（ms）', '链路耗时（ms）',
     '客户端版本', '系统', '链路服务统计摘录', '输入表定位',
+    'attr.model', 'res.app.version', 'status_code', 'service_name', 'span_name',
+    'error_spans.span_name', 'error_spans.root_status', 'status_message', 'service_stats_json',
+    'attr.error', 'res.host.arch', 'res.os.type', 'res.service.version', 'res.user.name',
 ]
 CASE_WIDTHS = [8, 10, 74, 36, 48, 61, 52, 67, 60, 19, 67, 24, 25, 37, 36, 36, 23,
-               23, 31, 16, 29, 17, 19, 28, 18, 18, 17, 13, 58, 40]
+               23, 31, 16, 29, 17, 19, 28, 18, 18, 17, 13, 58, 40,
+               28, 17, 12, 22, 34, 54, 20, 60, 58, 60, 12, 13, 26, 14]
 
 
 def milliseconds(value):
@@ -59,6 +63,11 @@ def export_xlsx(directory,dates,book):
     def excerpt(value, limit):
         clean = ILLEGAL_CHARACTERS_RE.sub('', value or '')
         return clean if len(clean) <= limit else clean[:limit] + '…（已截取）'
+
+    def raw(value):
+        # Source-field columns keep the cell value as exported; only Excel's hard cell cap is enforced.
+        clean = ILLEGAL_CHARACTERS_RE.sub('', '' if value is None else str(value))
+        return clean if len(clean) <= 32700 else clean[:32700] + '…（超出 Excel 单格容量，已截取）'
 
     tally=Counter()
     order=Counter()
@@ -116,7 +125,14 @@ def export_xlsx(directory,dates,book):
                        row.get('attr.llm.finish_reason', ''), row.get('start_time', ''),
                        milliseconds(row.get('duration_ms')), milliseconds(row.get('trace_duration_ms')),
                        row.get('res.app.version', ''), row.get('res.os.type', ''),
-                       excerpt(row.get('service_stats_json'), 2200), source]
+                       excerpt(row.get('service_stats_json'), 2200), source,
+                       raw(row.get('attr.model')), raw(row.get('res.app.version')),
+                       raw(row.get('status_code')), raw(row.get('service_name')), raw(row.get('span_name')),
+                       raw(row.get('error_spans.span_name')), raw(row.get('error_spans.root_status')),
+                       raw(row.get('status_message')), raw(row.get('service_stats_json')),
+                       raw(row.get('attr.error')), raw(row.get('res.host.arch')),
+                       raw(row.get('res.os.type')), raw(row.get('res.service.version')),
+                       raw(row.get('res.user.name'))]
             sheet.append([item if i==2 else cell(sheet,item) for i,item in enumerate(payload)])
 
     for direction, sheet in sheets.items():
@@ -140,7 +156,10 @@ def export_xlsx(directory,dates,book):
         counts=summary['counts']
         blocks.append((summary['date'],f"检查 {counts.get('input_rows',0)} 条输入，字段规则定级 {counts.get('graded',0)} 条，字段待核查 {counts.get('local_review',0)} 条，进入 LLM 候选队列 {counts.get('model_review',0)} 条。"))
     if observations:
-        blocks.append(('样例选择', '按日期、等级、规则和可见特征分组，每组取一条。Good 等级反映日志中可见的运行情况。'))
+        if any(summary.get('case_mode') == 'all' for summary in observations):
+            blocks.append(('案例范围', '输出全部定级案例，未按可见特征分组取样。Good 等级反映日志中可见的运行情况。'))
+        else:
+            blocks.append(('样例选择', '按日期、等级、规则和可见特征分组，每组取一条。Good 等级反映日志中可见的运行情况。'))
         blocks.extend((grade, f'整批判为 {grades[grade]:,} 条，入表 {tally[grade]:,} 条。{description}')
                       for levels in observations[0]['grades'].values() for grade, description in levels.items())
     else:

@@ -80,6 +80,7 @@ class ObservationRules:
         'root_conflict', 'status_message', 'error_rows', 'engine_steps',
         'summary_errors', 'model_steps', 'model_not_ok', 'model_stops',
         'tool_steps', 'tool_not_ok', 'reply_length', 'reviewed',
+        'prompt_bad', 'resume', 'greeting', 'followup', 'judged', 'origin_found',
     }
     other_routes = {'限制事件', '待核查', '未入选'}
 
@@ -146,6 +147,15 @@ class RuleBook:
             raise ValueError('LLM 队列抽取比例须在 0 和 1 之间，其余限制须为正数')
         if set(self.llm['allowed_grades'])!=DIRECTIONS or any(not set(levels)<=set(self.grades[k]) for k,levels in self.llm['allowed_grades'].items()):
             raise ValueError('LLM 可用等级须来自对应方向的等级定义')
+        self.judge=raw.get('judge')
+        if self.judge is not None:
+            if not isinstance(self.judge,dict) or not all(isinstance(self.judge.get(field),str) and self.judge[field].strip()
+                    for field in ('base_url','api_key','model')):
+                raise ValueError('judge 段须配置 base_url、api_key、model 三个非空字符串')
+            for field,floor in (('batch_size',1),('workers',1),('timeout_seconds',1),('max_tokens',1),
+                                ('max_body_chars',0),('attempts',1)):
+                if field in self.judge and (type(self.judge[field]) is not int or self.judge[field]<floor):
+                    raise ValueError(f'judge.{field} 须为不小于 {floor} 的整数')
         self.required_input={'trace_id','session_id','span_id','span_name','status_code','start_time','input_value','attr.input.x_msg_id'}
         self.guard_fields={'span_name','status_code'}
         kinds={}

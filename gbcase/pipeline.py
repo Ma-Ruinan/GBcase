@@ -16,6 +16,9 @@ OUTPUT_FIELDS = (
     'attr.llm.finish_reason', 'attr.output.value', 'status_message', 'service_stats_json',
     'duration_ms', 'trace_duration_ms', 'res.app.version', 'res.os.type',
 )
+# Raw input columns carried into rehearsal cases for the case workbook's source-field block.
+CASE_FIELDS = (*OUTPUT_FIELDS, 'attr.model', 'service_name', 'attr.error',
+               'res.host.arch', 'res.service.version', 'res.user.name')
 
 
 def explain_rule(rule):

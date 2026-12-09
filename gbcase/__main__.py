@@ -51,7 +51,11 @@ def main(argv=None):
     trial.add_argument('--dates',nargs='+',required=True)
     trial.add_argument('--baseline',type=Path,help='可选的旧版运行结果目录')
     trial.add_argument('--reviews',type=Path,help='可选的本地已复核 G1 JSONL 文件')
-    trial.add_argument('--xlsx',action='store_true',help='生成演练汇总和样例工作簿（需要 openpyxl）')
+    trial.add_argument('--all-cases',action='store_true',help='输出全部定级案例，不按分组取样')
+    trial.add_argument('--no-judge',action='store_true',help='不调用模型判断提示词本身是否是一个完整问题')
+    trial.add_argument('--judge-limit',type=int,default=0,help='最多判定多少条候选提示词，0 表示全部')
+    trial.add_argument('--judge-cache',type=Path,help='判定缓存文件，默认放在输出目录的同级')
+    trial.add_argument('--xlsx',action='store_true',help='生成演练汇总和案例工作簿（需要 openpyxl）')
     args=parser.parse_args(argv)
     try:
         book=RuleBook(args.rules)
@@ -68,17 +72,25 @@ def main(argv=None):
         if args.command=='trial':
             from .trial import load_reviews, run_trial
 
+            if args.judge_limit<0:
+                parser.error('--judge-limit 不能小于 0')
             reviews = load_reviews(args.reviews)
             if reviews.keys() - set(args.dates):
                 raise ValueError('复核文件包含未指定的批次')
             args.out.mkdir(parents=True, exist_ok=True)
             if any((args.out/day).exists() for day in args.dates):
                 raise ValueError('目标日期结果目录已存在，请用新的 --out 复跑，保留已有结果')
+            judge=None
+            if not args.no_judge and book.judge:
+                from .judge import from_config
+
+                judge=from_config(book.judge, args.judge_cache or args.out.parent/'.judge-cache.jsonl')
+                print(f'提示词判定模型：{judge.model} @ {judge.url}',flush=True)
             for day in args.dates:
                 with TemporaryDirectory(dir=args.out, prefix='.trial-') as temporary:
                     staging = Path(temporary)/day
                     result = run_trial(input_directory(args.data_root, day), staging, day, book,
-                                       reviews[day], args.baseline)
+                                       reviews[day], args.baseline, args.all_cases, judge, args.judge_limit)
                     staging.rename(args.out/day)
                 print(json.dumps(result, ensure_ascii=False), flush=True)
             if args.xlsx:
