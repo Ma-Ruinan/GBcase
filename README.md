@@ -1,22 +1,6 @@
 # GBcase
 
-用 MobileWork 已有的输入表和错误表筛选 Good Case 与 Bad Case。用 `trial` 跑最新观察规则并导出四页 Excel。用 `run` 跑日批规则，需要时可以按预算让 LLM 复核少量内容候选。案例页只展示已有等级的记录。
-
-日批 `run` 的处理流程如下。
-
-```mermaid
-flowchart TD
-    A[每日输入表和错误表] --> B[本地字段初筛]
-    B -->|证据足够| C[直接定级]
-    B -->|文本可复核| D[内容复核队列]
-    B -->|证据缺失或冲突| E[留待核查]
-    B -->|未命中| F[不入选]
-    D -->|已启用且在预算内| G[单轮 LLM 复核]
-    D -->|未启用或超预算| E
-    G -->|证据通过| C
-    G -->|无法定级或请求失败| E
-    C --> H[Good Case 和 Bad Case]
-```
+用 MobileWork 已有的输入表和错误表筛选 Good Case 与 Bad Case：字段规则先筛一遍，模型只判断提示词是否完整，等级全部由规则给出，最后导出四页 Excel。案例页只展示已有等级的记录。
 
 ## 根会话和子步骤
 
@@ -81,80 +65,51 @@ B2、B3 要确认任务失败。B4、B5 要确认结果可用及影响程度。�
 
 ## 运行
 
-Python **3.10 或更新版**（在 3.13.14 上验证）。3.8 会在运行时抛 `unsupported operand type(s) for |: 'type' and 'NoneType'`，因为代码用了 `X | None` 注解。从仓库根目录运行，规则筛选只用标准库，生成 Excel 需要 `openpyxl`。
+Python **3.10 或更新版**，生成 Excel 需要 `openpyxl`。Windows 上如果 `python --version` 一行输出都没有，说明 `python` 指向了 Microsoft Store 的空存根（执行后静默退出），直接用 `.\run.cmd`，它会自动挑一个可用的 3.10+ 解释器。
 
-### 先确认 `python` 是真的
-
-Windows 上 `python` 可能指向 Microsoft Store 的重定向器：
-
+```mermaid
+flowchart TD
+    A[输入表 + 错误表] --> B[按 trace_id 合并两表]
+    B --> C[字段规则初筛]
+    C -->|不构成独立任务| D[未入选]
+    C -->|证据缺失或冲突| E[待核查]
+    C -->|可能入表且正文较短| F[模型判断提示词]
+    F -->|不完整或不是问题| D
+    F -->|完整| G[规则定级 G1 G2 B1-B5]
+    G --> H[Good Case 和 Bad Case]
+    H --> I[四页 Excel 与 jsonl]
 ```
-%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe  ->  AppInstallerPythonRedirector.exe
-```
 
-系统没装 Store 版 Python 时，这个存根**执行后静默退出**：不报错、不打印、不做事。命令看着像“没有运行”，其实根本没交给 Python。先验一下：
+规则先跑一遍，只有可能入表、正文又较短的提示词才送给模型判断是否完整，等级全部由字段规则给出，模型不参与定级。跨天批次合并成一批统计，同一提示词、同一等级、同一规则只保留首条。
 
-```powershell
-python --version
-```
-
-有版本号就正常；一行都没有就是踩到了这个坑，改用下面任一方式。
-
-| 方式 | 命令 | 说明 |
-| --- | --- | --- |
-| 批处理（推荐） | `.\run.cmd --input_file ... --error_file ...` | 按候选列表挑第一个 3.10+ 解释器，都找不到时明确报错，不会静默 |
-| 绝对路径 | `& "C:\...\python.exe" run.py --input_file ... --error_file ...` | 最直接，换机器要改路径 |
-| 修好 `python` | 设置 → 应用 → 高级应用设置 → 应用执行别名，关掉 `python.exe` 和 `python3.exe` | 一次性解决，之后 `python` 全局可用 |
-
-`run.cmd` 的候选路径写在文件开头（WorkBuddy 自带的 3.13、`%LOCALAPPDATA%\Programs\Python\Python3xx`、`%ProgramFiles%\Python3xx`）。换机器时把新解释器路径加进那段列表即可，脚本会用 `-c "import sys;sys.exit(...)"` 逐个别验版本，低于 3.10 自动跳过。
-
-### 直接按两张表运行
-
-把两份表直接交给 `run.py`，不用按日期建目录：
+**方式一：批处理（Windows 推荐，绕开 `python` 存根）**
 
 ```powershell
 .\run.cmd --input_file input_values.csv --error_file error_spans.csv
 ```
 
-等价写法：
+**方式二：直接调解释器**
 
 ```powershell
 & "C:\Users\28564\.workbuddy\binaries\python\versions\3.13.12\python.exe" run.py --input_file input_values.csv --error_file error_spans.csv
 ```
 
-默认输出全部定级案例并生成四页 Excel。解析上百万行时会每 10 秒打印一次进度（`[输入表] 已读 8,633 行`），不会长时间无输出。批次标记取输入表 `start_time` 的最新一天，跨天时打印覆盖区间，需要换标记时加 `--day 20261207`。输出目录不指定时按 `output/<输入文件名>_<时间戳>` 新建，已有结果不会被覆盖。
+两条命令等价，默认输出全部定级案例并生成四页 Excel。批次标记取输入表 `start_time` 的最新一天，跨天时打印覆盖区间；输出目录按 `output/<输入文件名>_<时间戳>` 新建，旧结果不会被覆盖。`CSV` 和 `XLSX` 都能直接传。
 
-`CSV` 和 `XLSX` 都能直接传，工作簿会先流式转成临时 CSV。其他开关：
+常用开关：`--no-judge` 只跑字段规则，`--no-xlsx` 跳过 Excel，`--judge-cache 文件` 复用历史判定，`--judge-limit N` 限制送判条数，`--sample` 改回分组取样，`--day YYYYMMDD` 指定批次标记，`--out 目录` 指定输出目录，`--rules 文件` 指定规则库。
 
-| 参数 | 用途 |
-| --- | --- |
-| `--no-judge` | 只跑字段规则，不调用模型判断提示词完整性 |
-| `--no-xlsx` | 只写 `cases.jsonl` 和 `summary.json`，跳过 Excel |
-| `--judge-cache 文件` | 复用历史判定结果，跨批次跑同一批数据时几乎不耗模型 |
-| `--judge-limit N` | 本次最多判定多少条候选，0 表示全部 |
-| `--sample` | 改回按可见特征分组取样 |
-| `--out 目录` | 指定输出目录 |
-| `--rules 文件` | 指定规则库，默认 `rules/rules.json` |
-| `--day YYYYMMDD` | 手动指定批次标记 |
-
-按日期批量跑时用下面的子命令。这些命令走 `python -m gbcase`，同样受上面 `python` 存根的影响，执行前先按上表确认解释器可用。
+按目录批量跑多个日期时改用子命令，同样受上面的 `python` 存根影响：
 
 ```powershell
+python -m gbcase trial --data-root 路径到数据总目录 --out output/trial --dates 20261123 20261124 --xlsx
 python -m gbcase validate
-python -m unittest discover -s tests
-python -m gbcase run --data-root 路径到裁列后的总目录 --out output/v04 --dates 20261124
-python -m pip install openpyxl
-python -m gbcase export --out output/v04 --dates 20261124
 ```
 
-输入根目录下每个日期包含 `input_values1.csv` 和 `error_spans.csv`。支持原始全字段和裁列版，也兼容导出包重复嵌套一层同名日期目录。初筛可另用 `--rules` 指定规则库。新一轮使用新的输出目录，日期处理成功后才发布结果。
+输入根目录下每个日期包含 `input_values1.csv` 和 `error_spans.csv`。支持原始全字段和裁列版，也兼容导出包重复嵌套一层同名日期目录。新一轮使用新的输出目录，日期处理成功后才发布结果。
 
 ### 本地演练
 
-```powershell
-python -m gbcase trial --data-root 路径到裁列后的总目录 --out output/trial --dates 20261123 20261124 --xlsx
-```
-
-程序按 `trace_id` 合并两份 CSV 的记录。输入表提供提示词、根会话和可见的模型或工具步骤。错误表补充同一链路的根状态和报错记录。同一报错步骤按 `trace_id` 加 `span_id` 去重。比如输入表显示会话为 `Ok` 且有多步执行记录，错误表记录该链路读文件超时，演练可判为 G2，并注明有中间报错。两表出现根状态冲突时留待核查。
+`trial` 按 `trace_id` 合并两份 CSV 的记录。输入表提供提示词、根会话和可见的模型或工具步骤。错误表补充同一链路的根状态和报错记录。同一报错步骤按 `trace_id` 加 `span_id` 去重。比如输入表显示会话为 `Ok` 且有多步执行记录，错误表记录该链路读文件超时，演练可判为 G2，并注明有中间报错。两表出现根状态冲突时留待核查。
 
 演练的判定规则集中在 `rules/rules.json` 的 `observation.rules`，从上往下取第一条命中。从输入表确认的报错类型沿用前面的规则编号，再映射至 B2–B5。调用模型前的上下文预检单独计为限制事件。G1 需要较完整的正常运行记录，G2 需要根会话正常结束，而且能看到多步骤或模型正常收尾。G2 可以有中间报错。等级依据是表中可见的日志信号。调整门槛、优先顺序或等级时修改 JSON，新增需要计算的观测字段时才补充程序。
 
