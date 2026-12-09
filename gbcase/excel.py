@@ -3,7 +3,7 @@ import math
 from collections import Counter
 
 from .pipeline import read_jsonl
-from .statistics import STATS_SCHEMA_VERSION
+from .statistics import STATS_SCHEMA_VERSION, hidden_group
 
 
 CASE_COLUMNS = [
@@ -88,6 +88,9 @@ def export_xlsx(directory,dates,book):
                 raise ValueError(f'{stats_file} 的日期或统计版本不匹配')
             if daily_stats['schema_version'] == STATS_SCHEMA_VERSION:
                 for entry in daily_stats['rows']:
+                    # 旧的 daily_stats.json 仍可能带着按 Skill 和模型拆分的行，写入前再挡一次。
+                    if hidden_group(entry['group']):
+                        continue
                     values = [day, entry['group'], entry['item'], entry['count'], entry['unit'], entry['note']]
                     statistics.append([cell(statistics, value) for value in values])
                     stats_rows += 1

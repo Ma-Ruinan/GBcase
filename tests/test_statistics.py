@@ -1,6 +1,6 @@
 import unittest
 
-from gbcase.statistics import DailyStatistics, MODEL, MODEL_FIELDS, SESSION
+from gbcase.statistics import DailyStatistics, MODEL, MODEL_FIELDS, SESSION, hidden_group
 
 
 class DailyStatisticsTests(unittest.TestCase):
@@ -17,10 +17,9 @@ class DailyStatisticsTests(unittest.TestCase):
         stats.observe_input({**request, 'trace_id': 'tool-only', 'span_name': 'mobile_work.tool.skill',
                              'input_value': '{"name":"different-skill"}'})
         items = {(row['group'], row['item']): row['count'] for row in stats.report('20261125')['rows']}
-        self.assertEqual(items['提示词指定的 Skill', '明确指定 Skill 的链路数'], 1)
-        self.assertEqual(items['各 Skill 被指定的链路数', 'demo-ingest'], 1)
-        self.assertEqual(items['各 Skill 调用观测数', 'different-skill'], 1)
-        self.assertNotIn(('各 Skill 调用次数', 'demo-ingest'), items)
+        # 按 Skill 拆分的分类不再计入每日统计，汇报里不应出现任何一条。
+        self.assertTrue(items)
+        self.assertFalse(any(hidden_group(group) for group, _ in items))
 
     def test_scope_deduplication_and_optional_dimensions(self):
         stats = DailyStatistics()
@@ -59,12 +58,11 @@ class DailyStatisticsTests(unittest.TestCase):
         self.assertEqual(rows['报错范围', '非会话链路'], 1)
         self.assertEqual(rows['报错时段', '2026-11-24 23:00'], 1)
         self.assertEqual(rows['报错时段', '时间缺失或格式无效'], 1)
-        self.assertEqual(rows['各 Skill 调用观测数', 'quick-notes'], 1)
         self.assertEqual(rows['附件扩展名', 'pdf'], 1)
         self.assertEqual(rows['附件扩展名', 'jpg'], 1)
         self.assertNotIn(('附件扩展名', 'csv'), rows)
-        self.assertEqual(rows['引擎记录模型名', 'auto'], 1)
-        self.assertFalse(any(group == '路由记录模型名' for group, _ in rows))
+        # Skill 与模型维度的分类整体隐藏。
+        self.assertFalse(any(hidden_group(group) for group, _ in rows))
 
     def test_call_ids_merge_distinct_spans_and_missing_names(self):
         stats = DailyStatistics()
@@ -86,10 +84,8 @@ class DailyStatisticsTests(unittest.TestCase):
         self.assertEqual(rows['工具调用', '工具调用观测数'], (2, '个'))
         self.assertEqual(rows['各工具失败观测数', 'read'], (2, '个'))
         self.assertEqual(rows['数据范围', '错误表可识别步骤'], (3, '个'))
-        self.assertEqual(rows['模型调用', '引擎模型调用次数'], (2, '次'))
-        self.assertEqual(rows['模型调用', '引擎模型调用失败次数'], (1, '次'))
-        self.assertEqual(rows['引擎记录模型名', '未记录（调用缺少引擎记录模型名）'], (1, '次'))
-        self.assertNotIn(('引擎记录模型名', '未记录'), rows)
+        # 模型维度的分类不再统计，工具维度保留。
+        self.assertFalse(any(hidden_group(group) for group, _ in rows))
 
 
 if __name__ == '__main__':

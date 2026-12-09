@@ -151,10 +151,15 @@ def run(args):
 
     print(json.dumps(result, ensure_ascii=False), flush=True)
     if not args.no_xlsx:
-        from gbcase.excel import export_xlsx
-
-        print('[Excel] 生成中…', flush=True)
-        print(export_xlsx(out, [day], book), flush=True)
+        try:
+            from gbcase.excel import export_xlsx
+        except ImportError as error:
+            print(f'[Excel] 已跳过：{error}', flush=True)
+            print(f'[Excel] 结果已写入 {out}；装好 openpyxl 后补导：'
+                  f'python -m gbcase export --out "{out}" --dates {day}', flush=True)
+        else:
+            print('[Excel] 生成中…', flush=True)
+            print(export_xlsx(out, [day], book), flush=True)
     return 0
 
 

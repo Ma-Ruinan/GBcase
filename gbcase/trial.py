@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .pipeline import CASE_FIELDS, collect_error_evidence, csv_rows, read_jsonl, write_line
-from .statistics import DailyStatistics, ERROR_FIELDS, INPUT_FIELDS, MODEL, SESSION, TOOL_PREFIX
+from .statistics import DailyStatistics, ERROR_FIELDS, INPUT_FIELDS, MODEL, SESSION, TOOL_PREFIX, hidden_group
 
 REQUIRED_INPUT = {'parent_span_id', 'trace_root_span_name', 'status_message', 'service_stats_json',
                   'attr.llm.finish_reason', 'attr.output.value'}
@@ -323,12 +323,15 @@ def group_key(day, decision, row, steps):
 
 def add_observation_stats(report, summary, directions):
     def add(group, label, count, note, unit='个'):
+        if hidden_group(group):
+            return
         report['rows'].append({'group': group, 'item': label, 'count': count, 'unit': unit, 'note': note})
 
-    note = '按输入表 trace_id 去重，依据输入表中的案例来源记录开始日分组。'
-    for group, counts in [('整批判定', summary['total']), *summary['by_day'].items()]:
-        for label in ('输入记录', '有编号链路', *directions, '限制事件', '待核查', '未入选'):
-            add(group, label, counts.get(label, 0), '按输入表实际记录计数。' if label == '输入记录' else note)
+    # 跨天批次合并成一组，分类取批次标记，与输出目录、案例表保持一致。
+    note = '按输入表 trace_id 去重，批次内所有日期合并统计。'
+    for label in ('输入记录', '有编号链路', *directions, '限制事件', '待核查', '未入选'):
+        add(summary['batch'], label, summary['total'].get(label, 0),
+            '按输入表实际记录计数。' if label == '输入记录' else note)
     for rule, count in sorted(summary['rule_hits'].items()):
         add('规则命中', rule, count, '每条链路只计第一条命中的规则。')
     judge = summary.get('judge') or {}
@@ -346,9 +349,11 @@ def add_observation_stats(report, summary, directions):
     for grade, count in sorted((summary.get('case_dedup') or {}).items()):
         add('跨模板去重', grade, count, '同一提示词、同一等级和同一规则只保留首条，重复判定不变但不入案例表。')
     if summary['old_bad_by_day'] is not None:
-        for date, counts in sorted(summary['old_bad_migration'].items()):
-            for label, count in sorted(counts.items()):
-                add('旧版 Bad 去向', f'{date} · {label}', count, '按同一 trace_id 比较旧版已定级的 Bad。')
+        merged = Counter()
+        for counts in summary['old_bad_migration'].values():
+            merged.update(counts)
+        for label, count in sorted(merged.items()):
+            add('旧版 Bad 去向', f'{summary["batch"]} · {label}', count, '按同一 trace_id 比较旧版已定级的 Bad。')
 
 
 def run_trial(source, output, day, book, reviews, baseline=None, all_cases=False, judge=None, judge_limit=0,

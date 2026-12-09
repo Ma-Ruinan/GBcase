@@ -20,6 +20,13 @@ ERROR_FIELDS = {
     'attr.tool.parameters', 'attr.input.value', 'input_value',
 }
 STATS_SCHEMA_VERSION = 2
+# 每日统计只保留任务视角的总量。按 Skill 和模型拆开的分类整类不再统计，
+# 也不写进 Excel 的「每日统计」页。
+HIDDEN_GROUP = re.compile(r'skill|模型', re.IGNORECASE)
+
+
+def hidden_group(group):
+    return bool(HIDDEN_GROUP.search(group or ''))
 CONFLICT = '记录冲突'
 ATTACHMENT = re.compile(r'\[附件文件[:：]([^\]\r\n]*)\]')
 LOAD_SKILL = re.compile(
@@ -235,6 +242,8 @@ class DailyStatistics:
         rows = []
 
         def add(group, item, count, unit, note=''):
+            if hidden_group(group):
+                return
             rows.append({'group': group, 'item': item, 'count': count, 'unit': unit, 'note': note})
 
         def breakdown(group, counts, unit, note=''):
