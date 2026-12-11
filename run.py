@@ -82,6 +82,17 @@ def guess_day(path, column='start_time'):
     return covered[-1].replace('-', ''), covered
 
 
+def limit_count(text):
+    """--good/--bad 的取值：非负整数，0 表示这一侧一条不留。"""
+    try:
+        number = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError('请给非负整数，例如 300')
+    if number < 0:
+        raise argparse.ArgumentTypeError('请给非负整数，例如 300')
+    return number
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog='python run.py',
@@ -91,6 +102,8 @@ def build_parser():
     parser.add_argument('--out', type=Path, help='输出目录，默认 output/<输入文件名>_<时间戳>')
     parser.add_argument('--rules', type=Path, default=DEFAULT_RULES, help='规则库，默认 rules/rules.json')
     parser.add_argument('--day', help='批次日期 YYYYMMDD，默认从输入表推断')
+    parser.add_argument('--good', type=limit_count, help='Good Case 保留上限；给了就按聚类选代表案例')
+    parser.add_argument('--bad', type=limit_count, help='Bad Case 保留上限；与 --good 一起给才生效')
     parser.add_argument('--judge', '--llm', dest='judge', choices=('auto', 'on', 'off'), default='auto',
                         help='模型判定开关：auto 跟随 rules.json 的 judge.enabled，on 强制开启，off 强制关闭')
     parser.add_argument('--judge-cache', type=Path, help='判定缓存，默认放在输出目录旁')
@@ -109,6 +122,10 @@ def run(args):
         raise RunError('--day 须为 YYYYMMDD')
     if args.judge_limit < 0:
         raise RunError('--judge-limit 不能小于 0')
+    if (args.good is None) != (args.bad is None):
+        raise RunError('--good 与 --bad 要一起给，例如 --good 300 --bad 300')
+    if args.good is not None and args.no_xlsx:
+        raise RunError('--good/--bad 是对已导出的 Excel 做聚类，不能同时用 --no-xlsx')
 
     from gbcase.rules import RuleBook
 
@@ -167,10 +184,50 @@ def run(args):
             print(f'[Excel] 已跳过：{error}', flush=True)
             print(f'[Excel] 结果已写入 {out}；装好 openpyxl 后补导：'
                   f'python -m gbcase export --out "{out}" --dates {day}', flush=True)
+            if args.good is not None:
+                print('[聚类] 未执行：聚类需要一个已导出的全量工作簿', flush=True)
         else:
             print('[Excel] 生成中…', flush=True)
-            print(export_xlsx(out, [day], book), flush=True)
+            full = export_xlsx(out, [day], book)
+            print(full, flush=True)
+            if args.good is not None:
+                print(representatives(full, (args.good, args.bad)), flush=True)
     return 0
+
+
+def representatives(full, limits):
+    """全量工作簿另存一份，再把聚类选出的代表案例写回主文件名。
+
+    Case-Cluster 的代表版工艺是「从已成型的 xlsx 里挑行」，所以必须先有全量表。
+    全量表不能丢，改名为 `MobileWork案例_全量.xlsx` 留档；主文件名留给代表版，
+    这样打开 `MobileWork案例.xlsx` 看到的就是限定条数的结果。
+    """
+    try:
+        from gbcase.representative import reduce
+    except ImportError as error:
+        raise RunError(
+            f'聚类需要 numpy 与 lxml：{error}。安装后用原命令重试：'
+            'uv pip install --python <解释器路径> --break-system-packages numpy lxml') from error
+
+    keep = full.with_name(f'{full.stem}_全量{full.suffix}')
+    if keep.exists():
+        keep.unlink()
+    full.rename(keep)
+    try:
+        stats = reduce(keep, full, limits)
+    except BaseException:
+        if not full.exists():
+            keep.rename(full)
+        raise
+
+    size = keep.stat().st_size
+    shown = f'{size / 1e6:.1f} MB' if size >= 1_000_000 else f'{size / 1024:.0f} KB'
+    lines = [f'[聚类] 全量另存 {keep.name}（{shown}）']
+    for name, item in stats.items():
+        how = '已按聚类选代表' if item['clustered'] else '未超上限，整页沿用'
+        lines.append(f'[聚类] {name}：{item["before"]:,} → {item["after"]:,} 条'
+                     f'（上限 {item["limit"]:,}，{how}）')
+    return '\n'.join(lines)
 
 
 def main(argv=None):
