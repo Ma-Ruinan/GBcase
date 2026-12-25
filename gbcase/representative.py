@@ -218,16 +218,14 @@ def update_overview(z,part,result):
     method=append('归并依据','Good 按任务类型和原等级分层。Bad 优先区分故障类别，再参考任务内容。组内使用字符片段和步骤规模比较相似性。')
     method.set('ht','30')
     method.set('customHeight','1')
-    for name,head in (('Good Case','Good 归并任务类型'),('Bad Case','Bad 归并故障类型')):
-        r=result[name]
-        if not r['clustered']:
-            continue
+    bad = result['Bad Case']
+    if bad['clustered']:
         counter+=1
-        append(head,'源表数量 → 代表版数量',head_style)
-        for label,n in sorted(r['pool'].items(),key=lambda kv:(-kv[1],kv[0])):
-            append(label,f'{n:,} → {r["represented"].get(label,0):,}')
+        append('Bad 归并故障类型','源表数量 → 代表版数量',head_style)
+        for label,n in sorted(bad['pool'].items(),key=lambda kv:(-kv[1],kv[0])):
+            append(label,f'{n:,} → {bad["represented"].get(label,0):,}')
     cols=root.find(q('cols'))
-    if result['Bad Case']['clustered'] and cols is not None:
+    if bad['clustered'] and cols is not None:
         first=next((c for c in cols if c.get('min')==c.get('max')=='1'),None)
         if first is not None and float(first.get('width','0'))<52:
             first.set('width','52')

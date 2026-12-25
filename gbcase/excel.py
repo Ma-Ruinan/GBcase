@@ -2,6 +2,7 @@ import json
 import math
 from collections import Counter
 
+from .failure import failure_bucket
 from .pipeline import read_jsonl
 from .statistics import STATS_SCHEMA_VERSION, hidden_group
 
@@ -19,6 +20,8 @@ CASE_COLUMNS = [
 CASE_WIDTHS = [8, 10, 74, 36, 48, 61, 52, 67, 60, 19, 67, 24, 25, 37, 36, 36, 23,
                23, 31, 16, 29, 17, 19, 28, 18, 18, 17, 13, 58, 40,
                28, 17, 12, 22, 34, 54, 20, 60, 58, 60, 12, 13, 26, 14]
+BAD_FAILURE_COLUMN = 'Bad case细分故障'
+BAD_FAILURE_INDEX = 2
 
 
 def milliseconds(value):
@@ -72,8 +75,13 @@ def export_xlsx(directory,dates,book):
     tally=Counter()
     order=Counter()
     grades=Counter()
-    for sheet in sheets.values():
-        headers(sheet,CASE_COLUMNS,CASE_WIDTHS,freeze='C2')
+    bad_columns = CASE_COLUMNS.copy()
+    bad_columns.insert(BAD_FAILURE_INDEX, BAD_FAILURE_COLUMN)
+    bad_widths = CASE_WIDTHS.copy()
+    bad_widths.insert(BAD_FAILURE_INDEX, 48)
+    case_columns = {'good': CASE_COLUMNS, 'bad': bad_columns}
+    headers(sheets['good'], CASE_COLUMNS, CASE_WIDTHS, freeze='C2')
+    headers(sheets['bad'], bad_columns, bad_widths, freeze='C2')
     summaries=[]
     headers(statistics, ['导出批次', '分类', '统计项', '数量', '单位', '统计方式'], [15, 23, 38, 12, 9, 68])
     stats_rows = 1
@@ -117,7 +125,10 @@ def export_xlsx(directory,dates,book):
                 f"{error['attr.error.type']} · {excerpt(error['status_message'], 210)}"
                 for error in row.get('related_errors', [])
             )
-            payload = [order[direction], row['grade'], original, excerpt(row.get('issue'), 400),
+            issue = excerpt(row.get('issue'), 400)
+            model = raw(row.get('attr.model'))
+            status_message = raw(row.get('status_message'))
+            payload = [order[direction], row['grade'], original, issue,
                        excerpt(row['reason'], 1000), excerpt(proof, 1000), excerpt(row.get('review_question'), 600),
                        excerpt(row.get('attr.output.value'), 4500), excerpt(row.get('status_message'), 2400),
                        row.get('related_error_count'), linked, row['decision_source'], row['rule_id'],
@@ -129,17 +140,28 @@ def export_xlsx(directory,dates,book):
                        milliseconds(row.get('duration_ms')), milliseconds(row.get('trace_duration_ms')),
                        row.get('res.app.version', ''), row.get('res.os.type', ''),
                        excerpt(row.get('service_stats_json'), 2200), source,
-                       raw(row.get('attr.model')), raw(row.get('res.app.version')),
+                       model, raw(row.get('res.app.version')),
                        raw(row.get('status_code')), raw(row.get('service_name')), raw(row.get('span_name')),
                        raw(row.get('error_spans.span_name')), raw(row.get('error_spans.root_status')),
-                       raw(row.get('status_message')), raw(row.get('service_stats_json')),
+                       status_message, raw(row.get('service_stats_json')),
                        raw(row.get('attr.error')), raw(row.get('res.host.arch')),
                        raw(row.get('res.os.type')), raw(row.get('res.service.version')),
                        raw(row.get('res.user.name'))]
-            sheet.append([item if i==2 else cell(sheet,item) for i,item in enumerate(payload)])
+            cells = [item if i==2 else cell(sheet,item) for i,item in enumerate(payload)]
+            if direction == 'bad':
+                fault = failure_bucket({
+                    'grade': row['grade'],
+                    'issue': issue,
+                    'rule': row['rule_id'],
+                    'model': model,
+                    'error': status_message,
+                }, include_grade=False)
+                cells.insert(BAD_FAILURE_INDEX, cell(sheet, fault))
+            sheet.append(cells)
 
     for direction, sheet in sheets.items():
-        sheet.auto_filter.ref = f'A1:{get_column_letter(len(CASE_COLUMNS))}{order[direction] + 1}'
+        last_column = get_column_letter(len(case_columns[direction]))
+        sheet.auto_filter.ref = f'A1:{last_column}{order[direction] + 1}'
     statistics.auto_filter.ref = f'A1:F{stats_rows}'
     headers(intro,['项目','说明'],[25,108])
     observations = [summary for summary in summaries if summary.get('observation')]

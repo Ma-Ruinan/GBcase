@@ -14,6 +14,8 @@ from zlib import crc32
 
 import numpy as np
 
+from .failure import failure_bucket
+
 
 def ascii_terms(terms):
     """Match Latin names next to Chinese text without matching longer identifiers."""
@@ -229,27 +231,6 @@ def weighted_clusters(x,k,w):
                 centers[i]=new[i]/weighted[i]
     distances=np.linalg.norm(x-centers[assignments],axis=1)
     return assignments,distances
-
-
-def failure_bucket(row):
-    message=row['error']
-    grade=row['grade'] or '未标等级'
-    issue=row['issue'] or row['rule'] or '其他报错'
-    if grade=='B5':
-        match=re.search(r'Model not found:\s*[\"\']?([\w./-]+)',message,re.I)
-        model=match[1].rstrip('.') if match else row['model']
-        return f'{grade} {issue}／{model or "模型未标注"}'
-    if grade=='B4':
-        match=re.search(r'insert into\s+["\\]*([a-z_]+)',message,re.I)
-        if match:
-            issue+=f'／{match[1]}'
-        elif re.search(r'no owning assistant message',message,re.I):
-            issue+='／工具结果关联'
-    if grade=='B2':
-        match=re.search(r'\b(502|503|504|429|500)\b',message)
-        if match:
-            issue+=f'／HTTP {match[1]}'
-    return f'{grade} {issue}'
 
 
 def select_cases(records, limit, side):

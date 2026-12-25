@@ -142,7 +142,17 @@ class TrialTests(unittest.TestCase):
                 workbook = load_workbook(export_xlsx(root, ['20261124'], book))
                 self.assertEqual(workbook.sheetnames, ['说明及概况','每日统计','Good Case','Bad Case'])
                 self.assertEqual(workbook['Good Case'].max_row, 5)
-                self.assertEqual(workbook['Bad Case']['C1'].value, '完整提示词')
+                self.assertEqual(workbook['Good Case']['C1'].value, '完整提示词')
+                bad = workbook['Bad Case']
+                self.assertEqual(bad['C1'].value, 'Bad case细分故障')
+                self.assertEqual(bad['D1'].value, '完整提示词')
+                self.assertEqual([cell.value for cell in bad['C'][1:]], [
+                    '模型上游服务或网关故障／HTTP 503',
+                    '上下文超限',
+                    '会话或消息写入失败／session_message',
+                    '指定模型无法解析／demo-model',
+                ])
+                self.assertEqual(bad.auto_filter.ref, 'A1:AS5')
                 workbook.close()
 
     def test_judged_prompts_are_dropped_or_replaced_by_the_task_they_continue(self):
